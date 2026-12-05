@@ -2,6 +2,13 @@
 
 給家人一起玩的 Android 益智遊戲合集，**完全離線**：沒有網路權限、沒有廣告、沒有帳號、沒有追蹤。所有紀錄只存在手機本機。
 
+## 下載 APK
+
+- [brain-games-v1.0.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.0.0/brain-games-v1.0.0-arm64.apk)（arm64，約 18 MB）
+- [所有 Releases](https://github.com/VictorMu1111/Fun-game/releases)
+
+> Repo 目前是 Private；家人需先被加入 collaborator 才能下載。APK 使用 debug 簽章，適合側載安裝。
+
 目前包含兩款遊戲：
 
 | 遊戲 | 內容 | 難度 |
