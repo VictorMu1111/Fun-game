@@ -5,11 +5,19 @@ import '../core/theme.dart';
 import '../data/models.dart';
 import '../data/storage.dart';
 import '../engine/daily.dart';
+import '../engine/game2048/difficulty.dart';
+import '../engine/game2048/game2048_game.dart';
+import '../engine/game_catalog.dart';
+import '../engine/game_difficulty.dart';
+import '../engine/match3/difficulty.dart';
+import '../engine/match3/match3_game.dart';
 import '../engine/minesweeper/difficulty.dart';
 import '../engine/minesweeper/minesweeper_game.dart';
 import '../engine/nonogram/difficulty.dart';
 import '../engine/nonogram/nonogram_game.dart';
+import 'game2048_page.dart';
 import 'game_hub_page.dart';
+import 'match3_page.dart';
 import 'minesweeper_page.dart';
 import 'nonogram_page.dart';
 import 'profile_sheet.dart';
@@ -45,8 +53,8 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: ActionChip(
               avatar: CircleAvatar(
-                backgroundColor: profilePalette[
-                    profile.colorIndex % profilePalette.length],
+                backgroundColor:
+                    profilePalette[profile.colorIndex % profilePalette.length],
                 foregroundColor: Colors.white,
                 child: Text(
                   profile.name.substring(0, 1),
@@ -87,6 +95,10 @@ class _HomePageState extends State<HomePage> {
           _gameCard(GameId.nonogram, theme),
           const SizedBox(height: 12),
           _gameCard(GameId.minesweeper, theme),
+          const SizedBox(height: 12),
+          _gameCard(GameId.game2048, theme),
+          const SizedBox(height: 12),
+          _gameCard(GameId.match3, theme),
           const SizedBox(height: 24),
           _aboutCard(theme),
         ],
@@ -107,10 +119,7 @@ class _HomePageState extends State<HomePage> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Icon(
-                  Icons.family_restroom,
-                  color: scheme.onPrimaryContainer,
-                ),
+                Icon(Icons.family_restroom, color: scheme.onPrimaryContainer),
                 const SizedBox(width: 8),
                 Text(
                   '今日家人挑戰',
@@ -143,11 +152,18 @@ class _HomePageState extends State<HomePage> {
                 _dailyTile(GameId.minesweeper, theme),
               ],
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                _dailyTile(GameId.game2048, theme),
+                const SizedBox(width: 10),
+                _dailyTile(GameId.match3, theme),
+              ],
+            ),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () =>
-                    showDailyScoresDialog(context, storage, today),
+                onPressed: () => showDailyScoresDialog(context, storage, today),
                 icon: const Icon(Icons.emoji_events_outlined, size: 18),
                 label: const Text('今日成績'),
                 style: TextButton.styleFrom(
@@ -305,25 +321,16 @@ class _HomePageState extends State<HomePage> {
 
   int _bestOverall(GameId game) {
     var best = 0;
-    if (game == GameId.nonogram) {
-      for (final NonogramDifficulty difficulty in NonogramDifficulty.values) {
-        final score = storage.bestScoreOf(game, difficulty.id);
-        if (score > best) best = score;
-      }
-    } else {
-      for (final MinesweeperDifficulty difficulty
-          in MinesweeperDifficulty.values) {
-        final score = storage.bestScoreOf(game, difficulty.id);
-        if (score > best) best = score;
-      }
+    for (final GameDifficulty difficulty in GameCatalog.difficultiesOf(game)) {
+      final score = storage.bestScoreOf(game, difficulty.id);
+      if (score > best) best = score;
     }
     return best;
   }
 
   Future<void> _push(Widget page) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (BuildContext context) => page),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (BuildContext context) => page));
     if (mounted) setState(() {});
   }
 
@@ -336,11 +343,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openSettings() => _push(
-        SettingsPage(
-          storage: storage,
-          onThemeModeChanged: widget.onThemeModeChanged,
-        ),
-      );
+    SettingsPage(
+      storage: storage,
+      onThemeModeChanged: widget.onThemeModeChanged,
+    ),
+  );
 
   Future<void> _startDaily(GameId game) async {
     final now = DateTime.now();
@@ -365,49 +372,82 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
 
     final seed = DailyChallenge.seedFor(now);
-    if (game == GameId.nonogram) {
-      final generated = await generateNonogram(
-        context: context,
-        difficulty: NonogramDifficulty.daily,
-        seed: seed,
-        dailyKey: key,
-      );
-      if (generated == null || !mounted) return;
-      await _push(
-        NonogramPage(
-          storage: storage,
-          game: NonogramGame(puzzle: generated),
-        ),
-      );
-    } else {
-      final board = await generateMinesweeper(
-        context: context,
-        difficulty: MinesweeperDifficulty.daily,
-        seed: seed,
-        dailyKey: key,
-      );
-      if (board == null || !mounted) return;
-      await _push(
-        MinesweeperPage(
-          storage: storage,
-          game: MinesweeperGame(board: board),
-        ),
-      );
+    switch (game) {
+      case GameId.nonogram:
+        final generated = await generateNonogram(
+          context: context,
+          difficulty: NonogramDifficulty.daily,
+          seed: seed,
+          dailyKey: key,
+        );
+        if (generated == null || !mounted) return;
+        await _push(
+          NonogramPage(
+            storage: storage,
+            game: NonogramGame(puzzle: generated),
+          ),
+        );
+      case GameId.minesweeper:
+        final board = await generateMinesweeper(
+          context: context,
+          difficulty: MinesweeperDifficulty.daily,
+          seed: seed,
+          dailyKey: key,
+        );
+        if (board == null || !mounted) return;
+        await _push(
+          MinesweeperPage(
+            storage: storage,
+            game: MinesweeperGame(board: board),
+          ),
+        );
+      case GameId.game2048:
+        await _push(
+          Game2048Page(
+            storage: storage,
+            game: Game2048Game.newGame(
+              difficulty: Game2048Difficulty.daily,
+              seed: seed,
+              dailyKey: key,
+            ),
+          ),
+        );
+      case GameId.match3:
+        await _push(
+          Match3Page(
+            storage: storage,
+            game: Match3Game.newGame(
+              level: Match3Campaign.dailyFor(now),
+              difficultyId: Match3Difficulty.daily.id,
+              seed: seed,
+              dailyKey: key,
+            ),
+          ),
+        );
     }
   }
 
   Widget? _tryResume(GameId game, Map<String, dynamic> data) {
     try {
-      if (game == GameId.nonogram) {
-        return NonogramPage(
-          storage: storage,
-          game: NonogramGame.fromJson(data),
-        );
+      switch (game) {
+        case GameId.nonogram:
+          return NonogramPage(
+            storage: storage,
+            game: NonogramGame.fromJson(data),
+          );
+        case GameId.minesweeper:
+          return MinesweeperPage(
+            storage: storage,
+            game: MinesweeperGame.fromJson(data),
+          );
+        case GameId.game2048:
+          return Game2048Page(
+            storage: storage,
+            game: Game2048Game.fromJson(data),
+          );
+        case GameId.match3:
+          return Match3Page(storage: storage, game: Match3Game.fromJson(data));
       }
-      return MinesweeperPage(
-        storage: storage,
-        game: MinesweeperGame.fromJson(data),
-      );
     } catch (_) {
       return null;
     }

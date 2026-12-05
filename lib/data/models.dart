@@ -1,19 +1,35 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-/// 兩款遊戲的識別碼（紀錄、存檔、統計都靠它區分）。
+/// 四款遊戲的識別碼（紀錄、存檔、統計都靠它區分）。
 enum GameId {
   nonogram(
     id: 'nonogram',
     label: '數織',
     emoji: '🧩',
     description: '依行列提示塗黑格子，完成後浮現圖案。',
+    hasGallery: true,
   ),
   minesweeper(
     id: 'minesweeper',
     label: '踩地雷',
     emoji: '💣',
     description: '用數字推理找出所有地雷，保證不用瞎猜。',
+    tracksAttempts: true,
+  ),
+  game2048(
+    id: '2048',
+    label: '2048',
+    emoji: '🔢',
+    description: '滑動合併相同數字，合出目標方塊。',
+    tracksAttempts: true,
+  ),
+  match3(
+    id: 'match3',
+    label: '寶石消消樂',
+    emoji: '💎',
+    description: '交換相鄰寶石，連成三個以上消除得分。',
+    tracksAttempts: true,
   );
 
   const GameId({
@@ -21,6 +37,8 @@ enum GameId {
     required this.label,
     required this.emoji,
     required this.description,
+    this.tracksAttempts = false,
+    this.hasGallery = false,
   });
 
   final String id;
@@ -28,10 +46,16 @@ enum GameId {
   final String emoji;
   final String description;
 
+  /// 是否有「勝率／連勝」統計。
+  final bool tracksAttempts;
+
+  /// 是否有數織圖鑑。
+  final bool hasGallery;
+
   static GameId fromId(String? id) => GameId.values.firstWhere(
-        (GameId game) => game.id == id,
-        orElse: () => GameId.nonogram,
-      );
+    (GameId game) => game.id == id,
+    orElse: () => GameId.nonogram,
+  );
 }
 
 /// 一局完成的紀錄（用於紀錄板、統計、每日挑戰）。
@@ -64,17 +88,17 @@ class GameRecord {
   String? get dailyKey => extra['daily'] as String?;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'gameId': gameId.id,
-        'difficultyId': difficultyId,
-        'score': score,
-        'seconds': seconds,
-        'assists': assists,
-        'mistakes': mistakes,
-        'finishedAt': finishedAt.toIso8601String(),
-        'playerId': playerId,
-        'playerName': playerName,
-        'extra': extra,
-      };
+    'gameId': gameId.id,
+    'difficultyId': difficultyId,
+    'score': score,
+    'seconds': seconds,
+    'assists': assists,
+    'mistakes': mistakes,
+    'finishedAt': finishedAt.toIso8601String(),
+    'playerId': playerId,
+    'playerName': playerName,
+    'extra': extra,
+  };
 
   static GameRecord? tryFromJson(Map<String, dynamic> json) {
     final score = (json['score'] as num?)?.toInt();
@@ -158,16 +182,16 @@ class Profile {
   final int colorIndex;
 
   Profile copyWith({String? name, int? colorIndex}) => Profile(
-        id: id,
-        name: name ?? this.name,
-        colorIndex: colorIndex ?? this.colorIndex,
-      );
+    id: id,
+    name: name ?? this.name,
+    colorIndex: colorIndex ?? this.colorIndex,
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'colorIndex': colorIndex,
-      };
+    'id': id,
+    'name': name,
+    'colorIndex': colorIndex,
+  };
 
   static Profile? tryFromJson(Map<String, dynamic> json) {
     final id = json['id'] as String?;
@@ -202,20 +226,20 @@ class AttemptStats {
   static const AttemptStats empty = AttemptStats();
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'attempts': attempts,
-        'wins': wins,
-        'losses': losses,
-        'currentStreak': currentStreak,
-        'bestStreak': bestStreak,
-      };
+    'attempts': attempts,
+    'wins': wins,
+    'losses': losses,
+    'currentStreak': currentStreak,
+    'bestStreak': bestStreak,
+  };
 
   static AttemptStats fromJson(Map<String, dynamic> json) => AttemptStats(
-        attempts: (json['attempts'] as num?)?.toInt() ?? 0,
-        wins: (json['wins'] as num?)?.toInt() ?? 0,
-        losses: (json['losses'] as num?)?.toInt() ?? 0,
-        currentStreak: (json['currentStreak'] as num?)?.toInt() ?? 0,
-        bestStreak: (json['bestStreak'] as num?)?.toInt() ?? 0,
-      );
+    attempts: (json['attempts'] as num?)?.toInt() ?? 0,
+    wins: (json['wins'] as num?)?.toInt() ?? 0,
+    losses: (json['losses'] as num?)?.toInt() ?? 0,
+    currentStreak: (json['currentStreak'] as num?)?.toInt() ?? 0,
+    bestStreak: (json['bestStreak'] as num?)?.toInt() ?? 0,
+  );
 
   AttemptStats afterGame({required bool won}) {
     if (won) {
@@ -287,22 +311,21 @@ class GalleryEntry {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'size': size,
-        'bitmap': bitmap,
-        'difficultyId': difficultyId,
-        'completedAt': completedAt.toIso8601String(),
-        'playerId': playerId,
-        'playerName': playerName,
-        'seconds': seconds,
-      };
+    'id': id,
+    'size': size,
+    'bitmap': bitmap,
+    'difficultyId': difficultyId,
+    'completedAt': completedAt.toIso8601String(),
+    'playerId': playerId,
+    'playerName': playerName,
+    'seconds': seconds,
+  };
 
   static GalleryEntry? tryFromJson(Map<String, dynamic> json) {
     final id = json['id'] as String?;
     final size = (json['size'] as num?)?.toInt();
     final bitmap = json['bitmap'] as String?;
-    final completedAt =
-        DateTime.tryParse(json['completedAt'] as String? ?? '');
+    final completedAt = DateTime.tryParse(json['completedAt'] as String? ?? '');
     if (id == null || size == null || bitmap == null || completedAt == null) {
       return null;
     }

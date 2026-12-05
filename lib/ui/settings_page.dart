@@ -78,8 +78,7 @@ class _SettingsPageState extends State<SettingsPage> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Icon(Icons.palette_outlined,
-                    color: theme.colorScheme.primary),
+                Icon(Icons.palette_outlined, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
                 Text('主題', style: theme.textTheme.titleSmall),
               ],
@@ -144,11 +143,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _playersCard(
-    ThemeData theme,
-    List<Profile> profiles,
-    Profile active,
-  ) {
+  Widget _playersCard(ThemeData theme, List<Profile> profiles, Profile active) {
     return Card(
       child: Column(
         children: <Widget>[
@@ -208,18 +203,24 @@ class _SettingsPageState extends State<SettingsPage> {
     return Card(
       child: Column(
         children: <Widget>[
+          for (final GameId game in GameId.values) ...<Widget>[
+            ListTile(
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: Text('清除${game.label}紀錄'),
+              subtitle: Text(
+                game.tracksAttempts
+                    ? '分數、Top 10、勝率、連勝、每日完成狀態'
+                    : '分數、Top 10、每日完成狀態',
+              ),
+              onTap: () => _clearRecords(game),
+            ),
+            const Divider(height: 1),
+          ],
           ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('清除數織紀錄'),
-            subtitle: const Text('分數、Top 10、每日完成狀態'),
-            onTap: () => _clearRecords(GameId.nonogram),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('清除踩地雷紀錄'),
-            subtitle: const Text('分數、勝率、連勝'),
-            onTap: () => _clearRecords(GameId.minesweeper),
+            leading: const Icon(Icons.map_outlined),
+            title: const Text('重設三消戰役進度'),
+            subtitle: const Text('只保留第 1 關，不影響分數紀錄'),
+            onTap: _clearCampaign,
           ),
           const Divider(height: 1),
           ListTile(
@@ -253,14 +254,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Text('版本 1.0.0', style: theme.textTheme.labelSmall),
+                    Text('版本 1.1.0', style: theme.textTheme.labelSmall),
                   ],
                 ),
               ],
             ),
             const SizedBox(height: 12),
             Text(
-              '數織與踩地雷的家人同樂版。\n'
+              '數織、踩地雷、2048 與寶石消消樂的家人同樂版。\n'
               '沒有網路權限、沒有廣告、沒有追蹤、沒有帳號；'
               '所有紀錄都只存在這台手機。',
               style: theme.textTheme.bodySmall?.copyWith(height: 1.5),
@@ -348,12 +349,24 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!confirmed) return;
     await storage.clearRecords(gameId: game);
-    if (game == GameId.minesweeper) {
-      await storage.clearAttempts();
+    if (game.tracksAttempts) {
+      await storage.clearAttempts(gameId: game);
     }
     if (!mounted) return;
     setState(() {});
     _snack('已清除${game.label}紀錄。');
+  }
+
+  Future<void> _clearCampaign() async {
+    final bool confirmed = await _confirm(
+      title: '重設三消戰役？',
+      message: '所有關卡完成狀態都會清除，只剩第 1 關可以玩（不影響分數紀錄）。',
+    );
+    if (!confirmed) return;
+    await storage.resetMatch3Progress();
+    if (!mounted) return;
+    setState(() {});
+    _snack('已重設三消戰役進度。');
   }
 
   Future<void> _clearGallery() async {

@@ -1,5 +1,7 @@
+import '../game_difficulty.dart';
+
 /// 踩地雷難度。
-enum MinesweeperDifficulty {
+enum MinesweeperDifficulty implements GameDifficulty {
   beginner(
     id: 'beginner',
     label: '初級',
@@ -46,17 +48,28 @@ enum MinesweeperDifficulty {
     required this.description,
   });
 
+  @override
   final String id;
+  @override
   final String label;
+  @override
   final String emoji;
   final int rows;
   final int cols;
   final int mines;
+  @override
   final int baseScore;
   final int targetSeconds;
+  @override
   final String description;
 
   int get cells => rows * cols;
+
+  @override
+  String get detail => '$cols×$rows · $mines 雷';
+
+  @override
+  String get goalLabel => '過關基礎分 $baseScore';
 
   static MinesweeperDifficulty fromId(String? id) =>
       MinesweeperDifficulty.values.firstWhere(

@@ -1,5 +1,7 @@
+import '../game_difficulty.dart';
+
 /// 數織難度：盤面大小、基礎分、目標時間、允許的推理深度。
-enum NonogramDifficulty {
+enum NonogramDifficulty implements GameDifficulty {
   beginner(
     id: 'beginner',
     label: '入門',
@@ -52,14 +54,25 @@ enum NonogramDifficulty {
     required this.description,
   });
 
+  @override
   final String id;
+  @override
   final String label;
+  @override
   final String emoji;
   final int size;
+  @override
   final int baseScore;
   final int targetSeconds;
   final int maxBranchDepth;
+  @override
   final String description;
+
+  @override
+  String get detail => '$size×$size';
+
+  @override
+  String get goalLabel => '過關基礎分 $baseScore';
 
   static NonogramDifficulty fromId(String? id) =>
       NonogramDifficulty.values.firstWhere(

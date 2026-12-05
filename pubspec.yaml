@@ -1,5 +1,5 @@
 name: brain_games
-description: "益智離線版：數織 + 踩地雷，完全離線、無廣告、無追蹤。"
+description: "益智離線版：數織、踩地雷、2048 與寶石消消樂，完全離線、無廣告、無追蹤。"
 publish_to: 'none'
 
 # The following defines the version and build number for your application.
@@ -14,7 +14,7 @@ publish_to: 'none'
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.0

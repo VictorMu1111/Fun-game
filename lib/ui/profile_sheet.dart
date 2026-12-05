@@ -32,8 +32,9 @@ Future<bool> showProfileSheet(BuildContext context, Storage storage) async {
                   for (final Profile profile in profiles)
                     ListTile(
                       leading: CircleAvatar(
-                        backgroundColor: profilePalette[
-                            profile.colorIndex % profilePalette.length],
+                        backgroundColor:
+                            profilePalette[profile.colorIndex %
+                                profilePalette.length],
                         foregroundColor: Colors.white,
                         child: Text(profile.name.substring(0, 1)),
                       ),
@@ -54,8 +55,10 @@ Future<bool> showProfileSheet(BuildContext context, Storage storage) async {
                     title: const Text('新增家人'),
                     subtitle: const Text('每個人有獨立的紀錄與每日成績'),
                     onTap: () async {
-                      final Profile? created =
-                          await showAddProfileDialog(context, storage);
+                      final Profile? created = await showAddProfileDialog(
+                        context,
+                        storage,
+                      );
                       if (created == null) return;
                       changed = true;
                       if (context.mounted) Navigator.of(context).pop();
@@ -149,7 +152,7 @@ Future<Profile?> showAddProfileDialog(
   return result;
 }
 
-/// 今日家人成績：每位玩家在兩款遊戲的每日挑戰結果。
+/// 今日家人成績：每位玩家在四款遊戲的每日挑戰結果。
 Future<void> showDailyScoresDialog(
   BuildContext context,
   Storage storage,
@@ -182,8 +185,9 @@ Future<void> showDailyScoresDialog(
                     contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(
                       radius: 14,
-                      backgroundColor: profilePalette[
-                          profile.colorIndex % profilePalette.length],
+                      backgroundColor:
+                          profilePalette[profile.colorIndex %
+                              profilePalette.length],
                       foregroundColor: Colors.white,
                       child: Text(
                         profile.name.substring(0, 1),
@@ -192,9 +196,7 @@ Future<void> showDailyScoresDialog(
                     ),
                     title: Text(profile.name),
                     trailing: Text(
-                      _scoreText(
-                        storage.dailyRecordFor(game, key, profile.id),
-                      ),
+                      _scoreText(storage.dailyRecordFor(game, key, profile.id)),
                     ),
                   ),
                 if (game != GameId.values.last) const Divider(),
@@ -202,7 +204,7 @@ Future<void> showDailyScoresDialog(
               const SizedBox(height: 8),
               Text(
                 '小提醒：家人各自用自己的手機、選同一天的挑戰，題目會完全相同；'
-                '分數高低再碰面比。',
+                '分數高低再碰面比。四款遊戲的每日成績都會列在上面。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

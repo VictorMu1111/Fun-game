@@ -91,10 +91,7 @@ void main() {
     expect(storage.dailyDone(GameId.nonogram, day, me.id), isTrue);
     expect(storage.dailyDone(GameId.nonogram, day, other.id), isFalse);
     expect(storage.dailyRecords(GameId.nonogram, day).length, 1);
-    expect(
-      storage.dailyRecordFor(GameId.nonogram, day, me.id)?.score,
-      220,
-    );
+    expect(storage.dailyRecordFor(GameId.nonogram, day, me.id)?.score, 220);
   });
 
   test('未完成遊戲存檔可以讀回與清除', () async {
@@ -111,6 +108,38 @@ void main() {
     expect(storage.loadGame(GameId.nonogram)?['elapsed'], 33);
     await storage.clearGame(GameId.nonogram);
     expect(storage.hasSavedGame(GameId.nonogram), isFalse);
+  });
+
+  test('只有 difficultyId 的新遊戲存檔也能辨識', () async {
+    final Storage storage = await Storage.open();
+    await storage.saveGame(GameId.match3, <String, dynamic>{
+      'difficultyId': 'campaign',
+      'movesRemaining': 12,
+    });
+    expect(storage.hasSavedGame(GameId.match3), isTrue);
+    await storage.clearGame(GameId.match3);
+    expect(storage.hasSavedGame(GameId.match3), isFalse);
+  });
+
+  test('三消戰役進度會依序解鎖', () async {
+    final Storage storage = await Storage.open();
+    expect(storage.match3LevelUnlocked(1), isTrue);
+    expect(storage.match3LevelUnlocked(2), isFalse);
+    await storage.completeMatch3Level(1);
+    expect(storage.match3LevelUnlocked(2), isTrue);
+    expect(storage.match3CompletedLevels(), <int>{1});
+    await storage.resetMatch3Progress();
+    expect(storage.match3CompletedLevels(), isEmpty);
+    expect(storage.match3LevelUnlocked(2), isFalse);
+  });
+
+  test('清除統計只會清指定遊戲', () async {
+    final Storage storage = await Storage.open();
+    await storage.recordAttempt(GameId.minesweeper, 'beginner', won: true);
+    await storage.recordAttempt(GameId.game2048, 'classic', won: false);
+    await storage.clearAttempts(gameId: GameId.game2048);
+    expect(storage.attemptStats(GameId.game2048, 'classic').attempts, 0);
+    expect(storage.attemptStats(GameId.minesweeper, 'beginner').attempts, 1);
   });
 
   test('圖鑑以 bit 壓縮保存並可還原', () async {
@@ -171,8 +200,9 @@ void main() {
     expect(storage.profiles().length, 1);
     expect(storage.activeProfile.name, '我');
 
-    final bool cannotRemoveLast =
-        await storage.deleteProfile(storage.activeProfile.id);
+    final bool cannotRemoveLast = await storage.deleteProfile(
+      storage.activeProfile.id,
+    );
     expect(cannotRemoveLast, isFalse);
   });
 }

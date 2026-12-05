@@ -24,6 +24,7 @@ class Storage {
   static const String _kProfiles = 'profiles_v1';
   static const String _kActiveProfile = 'active_profile_v1';
   static const String _kAttempts = 'attempts_v1';
+  static const String _kMatch3Progress = 'match3_progress_v1';
   static const String _kThemeMode = 'theme_mode';
   static const String _kHaptics = 'haptics';
   static const String _kSound = 'sound';
@@ -99,9 +100,7 @@ class Storage {
     }
     await _prefs.setString(
       _kRecords,
-      jsonEncode(<Map<String, dynamic>>[
-        for (final r in list) r.toJson(),
-      ]),
+      jsonEncode(<Map<String, dynamic>>[for (final r in list) r.toJson()]),
     );
   }
 
@@ -113,9 +112,7 @@ class Storage {
     final list = records().where((r) => r.gameId != gameId).toList();
     await _prefs.setString(
       _kRecords,
-      jsonEncode(<Map<String, dynamic>>[
-        for (final r in list) r.toJson(),
-      ]),
+      jsonEncode(<Map<String, dynamic>>[for (final r in list) r.toJson()]),
     );
   }
 
@@ -131,15 +128,10 @@ class Storage {
         best[r.playerId] = r;
       }
     }
-    return best.values.toList()
-      ..sort((a, b) => b.score.compareTo(a.score));
+    return best.values.toList()..sort((a, b) => b.score.compareTo(a.score));
   }
 
-  GameRecord? dailyRecordFor(
-    GameId gameId,
-    String dayKey,
-    String playerId,
-  ) {
+  GameRecord? dailyRecordFor(GameId gameId, String dayKey, String playerId) {
     for (final r in dailyRecords(gameId, dayKey)) {
       if (r.playerId == playerId) return r;
     }
@@ -172,7 +164,9 @@ class Storage {
   bool hasSavedGame(GameId gameId) {
     final game = loadGame(gameId);
     if (game == null) return false;
-    return game['size'] != null || game['rows'] != null;
+    return game['difficultyId'] != null ||
+        game['size'] != null ||
+        game['rows'] != null;
   }
 
   Future<void> clearGame(GameId gameId) async {
@@ -206,9 +200,7 @@ class Storage {
     }
     await _prefs.setString(
       _kGallery,
-      jsonEncode(<Map<String, dynamic>>[
-        for (final e in list) e.toJson(),
-      ]),
+      jsonEncode(<Map<String, dynamic>>[for (final e in list) e.toJson()]),
     );
   }
 
@@ -220,11 +212,7 @@ class Storage {
 
   Future<void> _ensureProfiles() async {
     if (profiles().isNotEmpty) return;
-    final defaultProfile = Profile(
-      id: 'p1',
-      name: '我',
-      colorIndex: 0,
-    );
+    final defaultProfile = Profile(id: 'p1', name: '我', colorIndex: 0);
     await _saveProfiles(<Profile>[defaultProfile]);
     await _prefs.setString(_kActiveProfile, defaultProfile.id);
   }
@@ -250,9 +238,7 @@ class Storage {
   Future<void> _saveProfiles(List<Profile> list) async {
     await _prefs.setString(
       _kProfiles,
-      jsonEncode(<Map<String, dynamic>>[
-        for (final p in list) p.toJson(),
-      ]),
+      jsonEncode(<Map<String, dynamic>>[for (final p in list) p.toJson()]),
     );
   }
 
@@ -337,8 +323,49 @@ class Storage {
     await _prefs.setString(_kAttempts, jsonEncode(map));
   }
 
-  Future<void> clearAttempts() async {
-    await _prefs.remove(_kAttempts);
+  Future<void> clearAttempts({GameId? gameId}) async {
+    if (gameId == null) {
+      await _prefs.remove(_kAttempts);
+      return;
+    }
+    final map = _attemptMap();
+    final String prefix = '${gameId.id}|';
+    map.removeWhere((String key, dynamic value) => key.startsWith(prefix));
+    await _prefs.setString(_kAttempts, jsonEncode(map));
+  }
+
+  // ---------------- 三消戰役進度 ----------------
+
+  Set<int> match3CompletedLevels() {
+    final raw = _prefs.getString(_kMatch3Progress);
+    if (raw == null || raw.isEmpty) return <int>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return <int>{
+          for (final value in decoded)
+            if (value is num) value.toInt(),
+        };
+      }
+    } catch (_) {
+      // 損毀的進度直接視為從頭開始。
+    }
+    return <int>{};
+  }
+
+  bool match3LevelUnlocked(int level) {
+    if (level <= 1) return true;
+    return match3CompletedLevels().contains(level - 1);
+  }
+
+  Future<void> completeMatch3Level(int level) async {
+    final Set<int> completed = match3CompletedLevels()..add(level);
+    final List<int> sorted = completed.toList()..sort();
+    await _prefs.setString(_kMatch3Progress, jsonEncode(sorted));
+  }
+
+  Future<void> resetMatch3Progress() async {
+    await _prefs.remove(_kMatch3Progress);
   }
 
   // ---------------- 設定 ----------------

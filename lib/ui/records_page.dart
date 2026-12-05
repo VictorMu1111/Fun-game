@@ -3,15 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../core/formats.dart';
 import '../data/models.dart';
 import '../data/storage.dart';
-import '../engine/minesweeper/difficulty.dart';
-import '../engine/nonogram/difficulty.dart';
+import '../engine/game_catalog.dart';
+import '../engine/game_difficulty.dart';
 
 class RecordsPage extends StatefulWidget {
-  const RecordsPage({
-    super.key,
-    required this.storage,
-    required this.gameId,
-  });
+  const RecordsPage({super.key, required this.storage, required this.gameId});
 
   final Storage storage;
   final GameId gameId;
@@ -24,28 +20,15 @@ class _RecordsPageState extends State<RecordsPage> {
   Storage get storage => widget.storage;
   GameId get game => widget.gameId;
 
-  List<_DifficultyInfo> get _difficulties {
-    if (game == GameId.nonogram) {
-      return <_DifficultyInfo>[
-        for (final NonogramDifficulty d in NonogramDifficulty.values)
-          _DifficultyInfo(
-            id: d.id,
-            label: d.label,
-            emoji: d.emoji,
-            subtitle: '${d.size}×${d.size}',
-          ),
-      ];
-    }
-    return <_DifficultyInfo>[
-      for (final MinesweeperDifficulty d in MinesweeperDifficulty.values)
-        _DifficultyInfo(
-          id: d.id,
-          label: d.label,
-          emoji: d.emoji,
-          subtitle: '${d.cols}×${d.rows} · ${d.mines} 雷',
-        ),
-    ];
-  }
+  List<_DifficultyInfo> get _difficulties => <_DifficultyInfo>[
+    for (final GameDifficulty d in GameCatalog.difficultiesOf(game))
+      _DifficultyInfo(
+        id: d.id,
+        label: d.label,
+        emoji: d.emoji,
+        subtitle: d.detail,
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -64,11 +47,11 @@ class _RecordsPageState extends State<RecordsPage> {
               },
               itemBuilder: (BuildContext context) =>
                   const <PopupMenuEntry<String>>[
-                PopupMenuItem<String>(
-                  value: 'clear',
-                  child: Text('清除所有紀錄'),
-                ),
-              ],
+                    PopupMenuItem<String>(
+                      value: 'clear',
+                      child: Text('清除所有紀錄'),
+                    ),
+                  ],
             ),
           ],
           bottom: TabBar(
@@ -90,10 +73,14 @@ class _RecordsPageState extends State<RecordsPage> {
 
   Widget _recordsView(_DifficultyInfo info, ThemeData theme) {
     final StatsSummary stats = storage.statsOf(game, info.id);
-    final List<GameRecord> records =
-        storage.topRecords(game, info.id, limit: 10);
-    final AttemptStats? attempts =
-        game == GameId.minesweeper ? storage.attemptStats(game, info.id) : null;
+    final List<GameRecord> records = storage.topRecords(
+      game,
+      info.id,
+      limit: 10,
+    );
+    final AttemptStats? attempts = game.tracksAttempts
+        ? storage.attemptStats(game, info.id)
+        : null;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -109,10 +96,7 @@ class _RecordsPageState extends State<RecordsPage> {
               ),
             ),
             const Spacer(),
-            Text(
-              '${stats.played} 筆完成紀錄',
-              style: theme.textTheme.labelSmall,
-            ),
+            Text('${stats.played} 筆完成紀錄', style: theme.textTheme.labelSmall),
           ],
         ),
         const SizedBox(height: 8),
@@ -130,10 +114,7 @@ class _RecordsPageState extends State<RecordsPage> {
                   const SizedBox(height: 8),
                   const Text('還沒有紀錄'),
                   const SizedBox(height: 4),
-                  Text(
-                    '完成一局就會出現在這裡。',
-                    style: theme.textTheme.bodySmall,
-                  ),
+                  Text('完成一局就會出現在這裡。', style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
@@ -218,15 +199,10 @@ class _RecordsPageState extends State<RecordsPage> {
                     ),
                   ),
                   Expanded(
-                    child: _stat(
-                      '勝／敗',
-                      '${attempts.wins}／${attempts.losses}',
-                    ),
+                    child: _stat('勝／敗', '${attempts.wins}／${attempts.losses}'),
                   ),
                   Expanded(child: _stat('連勝', '${attempts.currentStreak}')),
-                  Expanded(
-                    child: _stat('最佳連勝', '${attempts.bestStreak}'),
-                  ),
+                  Expanded(child: _stat('最佳連勝', '${attempts.bestStreak}')),
                 ],
               ),
             ],
@@ -255,6 +231,10 @@ class _RecordsPageState extends State<RecordsPage> {
       record.playerName.isEmpty ? '玩家' : record.playerName,
       Formats.dateTime(record.finishedAt),
       if (record.dailyKey != null) '每日',
+      if (record.extra['levelName'] is String)
+        record.extra['levelName'] as String,
+      if (record.extra['bestTile'] is num) '最大 ${record.extra['bestTile']}',
+      if (record.extra['cascades'] is num) '連鎖 ${record.extra['cascades']} 次',
       if (record.assists > 0) '提示 ${record.assists}',
       if (record.mistakes > 0) '錯誤 ${record.mistakes}',
     ];
@@ -288,10 +268,7 @@ class _RecordsPageState extends State<RecordsPage> {
             ),
           ],
         ),
-        subtitle: Text(
-          details.join(' · '),
-          style: theme.textTheme.labelSmall,
-        ),
+        subtitle: Text(details.join(' · '), style: theme.textTheme.labelSmall),
       ),
     );
   }
@@ -301,9 +278,7 @@ class _RecordsPageState extends State<RecordsPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('清除${game.label}紀錄？'),
-        content: const Text(
-          '所有分數與紀錄都會刪除，無法復原。\n（每日挑戰完成狀態也會一併清除）',
-        ),
+        content: const Text('所有分數與紀錄都會刪除，無法復原。\n（每日挑戰完成狀態也會一併清除）'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -318,14 +293,13 @@ class _RecordsPageState extends State<RecordsPage> {
     );
     if (confirmed != true) return;
     await storage.clearRecords(gameId: game);
-    if (game == GameId.minesweeper) {
-      await storage.clearAttempts();
+    if (game.tracksAttempts) {
+      await storage.clearAttempts(gameId: game);
     }
     if (!mounted) return;
     setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已清除${game.label}紀錄。')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('已清除${game.label}紀錄。')));
   }
 }
 
