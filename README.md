@@ -8,7 +8,7 @@
 - [brain-games-v1.0.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.0.0/brain-games-v1.0.0-arm64.apk)（舊版，arm64）
 - [所有 Releases](https://github.com/VictorMu1111/Fun-game/releases)
 
-> Repo 目前是 Private；家人需先被加入 collaborator 才能下載。APK 使用 debug 簽章，適合側載安裝。
+> Repo 已設為 Public，家人可直接下載 APK，不需要 GitHub 帳號。APK 使用 debug 簽章，適合側載安裝。
 
 目前包含四款遊戲：
 
