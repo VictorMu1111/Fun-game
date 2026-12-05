@@ -30,6 +30,103 @@ class Match3Gem {
   }
 }
 
+enum Match3BlastKind { rocketH, rocketV, bomb, rainbow }
+
+/// 一輪消除中，盤面上完整的一條連線（給四消／五消光束動畫用）。
+class Match3RunSnapshot {
+  const Match3RunSnapshot({
+    required this.cells,
+    required this.horizontal,
+    required this.type,
+  });
+
+  final List<int> cells;
+  final bool horizontal;
+  final int type;
+
+  int get length => cells.length;
+}
+
+/// 特殊寶石觸發時的效果範圍。
+class Match3Blast {
+  const Match3Blast({
+    required this.kind,
+    required this.origin,
+    required this.cells,
+  });
+
+  final Match3BlastKind kind;
+  final int origin;
+  final Set<int> cells;
+}
+
+/// 一顆寶石從來源格掉到目的格；[from] 為 null 代表從盤面上方新生成。
+class Match3Fall {
+  const Match3Fall({required this.to, this.from, this.spawnDepth = 0});
+
+  final int to;
+  final int? from;
+  final int spawnDepth;
+
+  bool get isSpawn => from == null;
+}
+
+/// 一次連鎖的完整動畫資料。
+class Match3TurnStep {
+  const Match3TurnStep({
+    required this.combo,
+    required this.beforeClear,
+    required this.afterClear,
+    required this.afterFall,
+    required this.runs,
+    required this.cleared,
+    required this.jellyBefore,
+    required this.jellyAfter,
+    required this.jellyCleared,
+    required this.createdSpecials,
+    required this.blasts,
+    required this.falls,
+    required this.scoreAfter,
+  });
+
+  final int combo;
+  final List<Match3Gem?> beforeClear;
+  final List<Match3Gem?> afterClear;
+  final List<Match3Gem?> afterFall;
+  final List<Match3RunSnapshot> runs;
+  final Set<int> cleared;
+  final Set<int> jellyBefore;
+  final Set<int> jellyAfter;
+  final Set<int> jellyCleared;
+  final Map<int, Match3Gem> createdSpecials;
+  final List<Match3Blast> blasts;
+  final List<Match3Fall> falls;
+  final int scoreAfter;
+}
+
+/// 一次交換的動畫腳本；不寫入存檔。
+class Match3Turn {
+  const Match3Turn({
+    required this.first,
+    required this.second,
+    required this.valid,
+    required this.before,
+    required this.afterSwap,
+    required this.steps,
+    required this.shuffled,
+    required this.jellyBefore,
+  });
+
+  final int first;
+  final int second;
+  final bool valid;
+  final List<Match3Gem?> before;
+  final List<Match3Gem?> afterSwap;
+  final List<Match3TurnStep> steps;
+  final bool shuffled;
+  final Set<int> jellyBefore;
+}
+
 class Match3MoveResult {
   const Match3MoveResult({
     required this.valid,
@@ -38,6 +135,7 @@ class Match3MoveResult {
     this.shuffled = false,
     this.won = false,
     this.lost = false,
+    this.turn,
   });
 
   final bool valid;
@@ -46,6 +144,7 @@ class Match3MoveResult {
   final bool shuffled;
   final bool won;
   final bool lost;
+  final Match3Turn? turn;
 }
 
 class _Match3Run {
@@ -74,6 +173,25 @@ class _Reward {
 
   final Match3Gem gem;
   final int priority;
+}
+
+class _ClearInfo {
+  _ClearInfo({
+    required this.cleared,
+    required this.jellyBefore,
+    required this.jellyAfter,
+    required this.jellyCleared,
+    required this.createdSpecials,
+    required this.blasts,
+  });
+
+  final Set<int> cleared;
+  final Set<int> jellyBefore;
+  final Set<int> jellyAfter;
+  final Set<int> jellyCleared;
+  final Map<int, Match3Gem> createdSpecials;
+  final List<Match3Blast> blasts;
+  int gained = 0;
 }
 
 /// 8×8 三消遊戲：交換、消除、連鎖、特殊寶石、果凍與收集目標。
@@ -253,6 +371,8 @@ class Match3Game extends ChangeNotifier {
       return const Match3MoveResult(valid: false);
     }
 
+    final List<Match3Gem?> beforeSwap = _snapshotBoard();
+    final Set<int> jellyBefore = Set<int>.of(_jelly);
     _swapCells(first, second);
     final bool matched = _findMatched().isNotEmpty;
     final bool rainbow = firstGem.isRainbow || secondGem.isRainbow;
@@ -260,15 +380,31 @@ class Match3Game extends ChangeNotifier {
         firstGem.special != Match3Special.none ||
         secondGem.special != Match3Special.none;
     if (!matched && !rainbow && !specialSwap) {
+      final List<Match3Gem?> afterSwap = _snapshotBoard();
       _swapCells(first, second);
-      return const Match3MoveResult(valid: false);
+      return Match3MoveResult(
+        valid: false,
+        turn: Match3Turn(
+          first: first,
+          second: second,
+          valid: false,
+          before: beforeSwap,
+          afterSwap: afterSwap,
+          steps: const <Match3TurnStep>[],
+          shuffled: false,
+          jellyBefore: jellyBefore,
+        ),
+      );
     }
 
     _movesRemaining--;
     var gained = 0;
     var cascades = 0;
+    final List<Match3TurnStep> steps = <Match3TurnStep>[];
+    final List<Match3Gem?> afterSwap = _snapshotBoard();
 
     if (rainbow || !matched) {
+      final List<_Match3Run> runs = _findRuns();
       final Set<int> initial = rainbow
           ? _rainbowSwapClear(firstGem, secondGem)
           : <int>{
@@ -277,12 +413,36 @@ class Match3Game extends ChangeNotifier {
               ..._specialEffect(first),
               ..._specialEffect(second),
             };
-      gained += _clearCells(initial, -1, 1);
-      _collapse();
+      final _ClearInfo info = _clearCells(initial, -1, 1, runs: runs);
+      final List<Match3Gem?> afterClear = _snapshotBoard();
+      final List<Match3Fall> falls = _collapse();
+      final List<Match3Gem?> afterFall = _snapshotBoard();
+      gained += info.gained;
+      steps.add(
+        Match3TurnStep(
+          combo: 1,
+          beforeClear: afterSwap,
+          afterClear: afterClear,
+          afterFall: afterFall,
+          runs: _runSnapshots(runs),
+          cleared: Set<int>.unmodifiable(info.cleared),
+          jellyBefore: Set<int>.unmodifiable(info.jellyBefore),
+          jellyAfter: Set<int>.unmodifiable(info.jellyAfter),
+          jellyCleared: Set<int>.unmodifiable(info.jellyCleared),
+          createdSpecials: Map<int, Match3Gem>.unmodifiable(
+            info.createdSpecials,
+          ),
+          blasts: List<Match3Blast>.unmodifiable(info.blasts),
+          falls: List<Match3Fall>.unmodifiable(falls),
+          scoreAfter: _score + gained,
+        ),
+      );
       cascades = 1;
       final _ResolveOutcome outcome = _resolveBoard(
         preferredIndex: -1,
         startingCombo: 2,
+        steps: steps,
+        startingScore: _score + gained,
       );
       gained += outcome.gained;
       cascades += outcome.cascades;
@@ -290,6 +450,7 @@ class Match3Game extends ChangeNotifier {
       final _ResolveOutcome outcome = _resolveBoard(
         preferredIndex: second,
         startingCombo: 1,
+        steps: steps,
       );
       gained += outcome.gained;
       cascades += outcome.cascades;
@@ -306,6 +467,16 @@ class Match3Game extends ChangeNotifier {
       shuffled: shuffled,
       won: _won,
       lost: _lost,
+      turn: Match3Turn(
+        first: first,
+        second: second,
+        valid: true,
+        before: beforeSwap,
+        afterSwap: afterSwap,
+        steps: List<Match3TurnStep>.unmodifiable(steps),
+        shuffled: shuffled,
+        jellyBefore: jellyBefore,
+      ),
     );
   }
 
@@ -368,21 +539,52 @@ class Match3Game extends ChangeNotifier {
   _ResolveOutcome _resolveBoard({
     required int preferredIndex,
     int startingCombo = 1,
+    List<Match3TurnStep>? steps,
+    int? startingScore,
   }) {
     var gained = 0;
     var cascades = 0;
     var combo = startingCombo;
     var guard = 0;
+    var scoreCursor = startingScore ?? _score;
     while (guard++ < 100) {
-      final Set<int> matched = _findMatched();
+      final List<_Match3Run> runs = _findRuns();
+      final Set<int> matched = <int>{
+        for (final _Match3Run run in runs) ...run.cells,
+      };
       if (matched.isEmpty) break;
       cascades++;
-      gained += _clearCells(
+      final List<Match3Gem?> beforeClear = _snapshotBoard();
+      final _ClearInfo info = _clearCells(
         matched,
         cascades == 1 ? preferredIndex : -1,
         combo,
+        runs: runs,
       );
-      _collapse();
+      final List<Match3Gem?> afterClear = _snapshotBoard();
+      final List<Match3Fall> falls = _collapse();
+      final List<Match3Gem?> afterFall = _snapshotBoard();
+      gained += info.gained;
+      scoreCursor += info.gained;
+      steps?.add(
+        Match3TurnStep(
+          combo: combo,
+          beforeClear: beforeClear,
+          afterClear: afterClear,
+          afterFall: afterFall,
+          runs: _runSnapshots(runs),
+          cleared: Set<int>.unmodifiable(info.cleared),
+          jellyBefore: Set<int>.unmodifiable(info.jellyBefore),
+          jellyAfter: Set<int>.unmodifiable(info.jellyAfter),
+          jellyCleared: Set<int>.unmodifiable(info.jellyCleared),
+          createdSpecials: Map<int, Match3Gem>.unmodifiable(
+            info.createdSpecials,
+          ),
+          blasts: List<Match3Blast>.unmodifiable(info.blasts),
+          falls: List<Match3Fall>.unmodifiable(falls),
+          scoreAfter: scoreCursor,
+        ),
+      );
       combo++;
     }
     return _ResolveOutcome(gained: gained, cascades: cascades);
@@ -451,10 +653,18 @@ class Match3Game extends ChangeNotifier {
     return runs;
   }
 
-  int _clearCells(Set<int> matched, int preferred, int combo) {
-    final List<_Match3Run> runs = _findRuns();
-    final Map<int, _Reward> rewards = _specialRewards(runs, preferred);
+  _ClearInfo _clearCells(
+    Set<int> matched,
+    int preferred,
+    int combo, {
+    List<_Match3Run>? runs,
+  }) {
+    final List<_Match3Run> runList = runs ?? _findRuns();
+    final Map<int, _Reward> rewards = _specialRewards(runList, preferred);
     final Set<int> clear = matched.difference(rewards.keys.toSet());
+    final Set<int> jellyBefore = Set<int>.of(_jelly);
+    final Set<int> jellyCleared = <int>{};
+    final List<Match3Blast> blasts = <Match3Blast>[];
     final List<int> queue = clear.toList();
     final Set<int> visited = <int>{};
     while (queue.isNotEmpty) {
@@ -463,8 +673,16 @@ class Match3Game extends ChangeNotifier {
       final Match3Gem? gem = _board[index];
       if (gem == null) continue;
       if (gem.special != Match3Special.none) {
-        for (final int affected in _specialEffect(index)) {
-          if (!visited.contains(affected)) queue.add(affected);
+        final Set<int> affected = _specialEffect(index);
+        blasts.add(
+          Match3Blast(
+            kind: _blastKind(gem.special),
+            origin: index,
+            cells: Set<int>.unmodifiable(affected),
+          ),
+        );
+        for (final int affectedIndex in affected) {
+          if (!visited.contains(affectedIndex)) queue.add(affectedIndex);
         }
       }
     }
@@ -476,20 +694,49 @@ class Match3Game extends ChangeNotifier {
       if (gem == null) continue;
       if (gem.special != Match3Special.none) gained += 15 * combo;
       gained += 10 * combo;
-      if (_jelly.remove(index)) gained += 25;
+      if (_jelly.remove(index)) {
+        gained += 25;
+        jellyCleared.add(index);
+      }
       if (level.hasCollection && gem.type == level.collectType) {
         _collected++;
       }
       _board[index] = null;
     }
+    final Map<int, Match3Gem> createdSpecials = <int, Match3Gem>{};
     for (final MapEntry<int, _Reward> entry in rewards.entries) {
       _board[entry.key] = entry.value.gem;
+      createdSpecials[entry.key] = entry.value.gem;
       if (entry.value.gem.special != Match3Special.none) {
         _createdSpecials.add(entry.value.gem.special);
       }
       gained += 20 * combo;
     }
-    return gained;
+    final _ClearInfo info = _ClearInfo(
+      cleared: clear,
+      jellyBefore: jellyBefore,
+      jellyAfter: Set<int>.of(_jelly),
+      jellyCleared: jellyCleared,
+      createdSpecials: createdSpecials,
+      blasts: blasts,
+    );
+    info.gained = gained;
+    return info;
+  }
+
+  Match3BlastKind _blastKind(Match3Special special) {
+    switch (special) {
+      case Match3Special.rocketH:
+        return Match3BlastKind.rocketH;
+      case Match3Special.rocketV:
+        return Match3BlastKind.rocketV;
+      case Match3Special.bomb:
+        return Match3BlastKind.bomb;
+      case Match3Special.rainbow:
+        return Match3BlastKind.rainbow;
+      case Match3Special.none:
+        return Match3BlastKind.bomb;
+    }
   }
 
   Map<int, _Reward> _specialRewards(List<_Match3Run> runs, int preferred) {
@@ -596,20 +843,48 @@ class Match3Game extends ChangeNotifier {
     return result;
   }
 
-  void _collapse() {
+  List<Match3Gem?> _snapshotBoard() => List<Match3Gem?>.unmodifiable(_board);
+
+  List<Match3RunSnapshot> _runSnapshots(List<_Match3Run> runs) {
+    return List<Match3RunSnapshot>.unmodifiable(
+      runs.map(
+        (_Match3Run run) => Match3RunSnapshot(
+          cells: List<int>.unmodifiable(run.cells),
+          horizontal: run.horizontal,
+          type: run.type,
+        ),
+      ),
+    );
+  }
+
+  List<Match3Fall> _collapse() {
+    final List<Match3Fall> falls = <Match3Fall>[];
     for (var col = 0; col < size; col++) {
       final List<Match3Gem> column = <Match3Gem>[];
+      final List<int> sourceRows = <int>[];
       for (var row = size - 1; row >= 0; row--) {
         final Match3Gem? gem = _board[row * size + col];
-        if (gem != null) column.add(gem);
+        if (gem != null) {
+          column.add(gem);
+          sourceRows.add(row);
+        }
       }
+      var spawnDepth = 0;
       for (var row = size - 1; row >= 0; row--) {
         final int offset = size - 1 - row;
-        _board[row * size + col] = offset < column.length
-            ? column[offset]
-            : _newGem();
+        final int index = row * size + col;
+        if (offset < column.length) {
+          _board[index] = column[offset];
+          falls.add(
+            Match3Fall(to: index, from: sourceRows[offset] * size + col),
+          );
+        } else {
+          _board[index] = _newGem();
+          falls.add(Match3Fall(to: index, spawnDepth: spawnDepth++));
+        }
       }
     }
+    return falls;
   }
 
   Match3Gem _newGem() => Match3Gem(_rng.nextInt(level.gemTypes));

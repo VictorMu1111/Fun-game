@@ -32,6 +32,10 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   bool _resultShown = false;
   int? _selectedIndex;
   int _maxCascades = 0;
+  bool _animating = false;
+  Match3Turn? _activeTurn;
+  bool _resultPending = false;
+  int? _shownScore;
 
   @override
   void initState() {
@@ -70,6 +74,10 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
 
   void _onStateChanged() {
     if (_game.completed && !_resultShown) {
+      if (_animating) {
+        _resultPending = true;
+        return;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => _showResult());
       return;
     }
@@ -123,7 +131,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
             IconButton(
               tooltip: _game.paused ? '繼續' : '暫停',
               icon: Icon(_game.paused ? Icons.play_arrow : Icons.pause),
-              onPressed: _game.completed ? null : _togglePause,
+              onPressed: _game.completed || _animating ? null : _togglePause,
             ),
             PopupMenuButton<String>(
               tooltip: '更多',
@@ -152,8 +160,12 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
                         builder: (context, _) => Match3BoardView(
                           game: _game,
                           selectedIndex: _selectedIndex,
-                          enabled: !_game.paused && !_game.completed,
+                          enabled:
+                              !_game.paused && !_game.completed && !_animating,
                           onTapCell: _tapCell,
+                          turn: _activeTurn,
+                          onTurnComplete: _onTurnComplete,
+                          onScoreStep: _onScoreStep,
                         ),
                       ),
                     ),
@@ -174,7 +186,8 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
       animation: _game,
       builder: (context, _) {
         final ColorScheme scheme = theme.colorScheme;
-        final double progress = (_game.score / _game.level.targetScore).clamp(
+        final int shownScore = _shownScore ?? _game.score;
+        final double progress = (shownScore / _game.level.targetScore).clamp(
           0.0,
           1.0,
         );
@@ -188,7 +201,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
                   _stat(
                     theme,
                     '分數',
-                    '${_game.score} / ${_game.level.targetScore}',
+                    '$shownScore / ${_game.level.targetScore}',
                   ),
                   const SizedBox(width: 18),
                   _stat(theme, '剩餘步數', '${_game.movesRemaining}'),
@@ -321,7 +334,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   }
 
   void _tapCell(int index) {
-    if (_game.paused || _game.completed) return;
+    if (_animating || _game.paused || _game.completed) return;
     final int? selected = _selectedIndex;
     if (selected == null) {
       setState(() => _selectedIndex = index);
@@ -344,9 +357,19 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
       _feedback();
       return;
     }
-    final Match3MoveResult result = _game.swap(selected, index);
+    final int scoreBefore = _game.score;
     setState(() {
       _selectedIndex = null;
+      _animating = true;
+      _shownScore = scoreBefore;
+    });
+    final Match3MoveResult result = _game.swap(selected, index);
+    setState(() {
+      _activeTurn = result.turn;
+      if (result.turn == null) {
+        _animating = false;
+        _shownScore = null;
+      }
       if (result.cascades > _maxCascades) _maxCascades = result.cascades;
     });
     if (!result.valid) {
@@ -354,6 +377,24 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
       return;
     }
     _feedback(medium: result.gained > 0);
+  }
+
+  void _onScoreStep(int score) {
+    if (!mounted || !_animating) return;
+    setState(() => _shownScore = score);
+  }
+
+  void _onTurnComplete() {
+    if (!mounted) return;
+    setState(() {
+      _animating = false;
+      _activeTurn = null;
+      _shownScore = null;
+    });
+    if (_resultPending || (_game.completed && !_resultShown)) {
+      _resultPending = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showResult());
+    }
   }
 
   String _gemName(int type) {
@@ -371,6 +412,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   }
 
   void _togglePause() {
+    if (_animating) return;
     _feedback();
     _game.togglePause();
   }
@@ -412,6 +454,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   }
 
   Future<void> _confirmNew() async {
+    if (_animating) return;
     if (_game.completed) {
       await _startNew();
       return;
@@ -457,6 +500,10 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
       _resultShown = false;
       _selectedIndex = null;
       _maxCascades = 0;
+      _animating = false;
+      _activeTurn = null;
+      _resultPending = false;
+      _shownScore = null;
     });
     _persistNow();
   }
@@ -469,6 +516,10 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
 
   Future<void> _showResult() async {
     if (_resultShown || !mounted) return;
+    if (_animating) {
+      _resultPending = true;
+      return;
+    }
     _resultShown = true;
 
     final Profile profile = widget.storage.activeProfile;

@@ -141,4 +141,195 @@ void main() {
       game.board.map((Match3Gem? gem) => gem?.type).toList(),
     );
   });
+
+  test('動畫腳本包含交換、整條消除、掉落與逐步分數', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 5,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0);
+    board[1] = const Match3Gem(0);
+    board[2] = const Match3Gem(1);
+    board[3] = const Match3Gem(1);
+    board[10] = const Match3Gem(0);
+    game.loadBoardForTesting(board, jelly: <int>{0});
+
+    final Match3MoveResult result = game.swap(2, 10);
+    final Match3Turn? turn = result.turn;
+    expect(turn, isNotNull);
+    expect(turn!.valid, isTrue);
+    expect(turn.first, 2);
+    expect(turn.second, 10);
+    expect(turn.before[0]?.type, 0);
+    expect(turn.afterSwap[0]?.type, 0);
+    expect(turn.afterSwap[2]?.type, 0);
+    expect(turn.jellyBefore, contains(0));
+    expect(turn.steps, isNotEmpty);
+    expect(turn.steps.length, result.cascades);
+
+    final Match3TurnStep step = turn.steps.first;
+    expect(step.combo, 1);
+    expect(step.cleared, containsAll(<int>[0, 1, 2]));
+    expect(step.jellyCleared, contains(0));
+    expect(step.beforeClear[0]?.type, 0);
+    expect(step.afterClear[0], isNull);
+    expect(step.falls, isNotEmpty);
+    expect(step.falls.where((Match3Fall fall) => fall.isSpawn), isNotEmpty);
+    expect(
+      step.runs.any(
+        (Match3RunSnapshot run) =>
+            run.horizontal && run.cells.toSet().containsAll(<int>[0, 1, 2]),
+      ),
+      isTrue,
+    );
+    expect(step.scoreAfter, greaterThan(0));
+    expect(turn.steps.last.scoreAfter, game.score);
+    expect(game.jellyAt(0), isFalse);
+  });
+
+  test('四消動畫會保留整條四格連線，三格消失並在獎勵格生成火箭', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 7,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(2);
+    board[1] = const Match3Gem(2);
+    board[2] = const Match3Gem(0);
+    board[3] = const Match3Gem(2);
+    board[10] = const Match3Gem(2);
+    game.loadBoardForTesting(board);
+
+    final Match3Turn turn = game.swap(10, 2).turn!;
+    final Match3TurnStep step = turn.steps.first;
+    final Match3RunSnapshot run = step.runs.firstWhere(
+      (Match3RunSnapshot item) => item.horizontal && item.cells.length == 4,
+    );
+    expect(run.cells, <int>[0, 1, 2, 3]);
+    expect(step.cleared, containsAll(<int>[0, 1, 3]));
+    expect(step.cleared, isNot(contains(2)));
+    expect(step.createdSpecials[2]?.special, Match3Special.rocketH);
+    expect(step.createdSpecials[2]?.type, 2);
+  });
+
+  test('五消動畫會保留整條五格連線並在獎勵格生成彩虹', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 8,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    for (var i = 0; i < 4; i++) {
+      board[i] = const Match3Gem(3);
+    }
+    board[4] = const Match3Gem(0);
+    board[12] = const Match3Gem(3);
+    game.loadBoardForTesting(board);
+
+    final Match3Turn turn = game.swap(12, 4).turn!;
+    final Match3TurnStep step = turn.steps.first;
+    final Match3RunSnapshot run = step.runs.firstWhere(
+      (Match3RunSnapshot item) => item.horizontal && item.cells.length == 5,
+    );
+    expect(run.cells, <int>[0, 1, 2, 3, 4]);
+    expect(step.cleared, isNot(contains(4)));
+    expect(step.createdSpecials[4]?.special, Match3Special.rainbow);
+  });
+
+  test('L 形動畫保留兩條三格連線，並在交會格生成炸彈', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 9,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(4);
+    board[1] = const Match3Gem(4);
+    board[2] = const Match3Gem(0);
+    board[8] = const Match3Gem(4);
+    board[16] = const Match3Gem(4);
+    board[10] = const Match3Gem(4);
+    game.loadBoardForTesting(board);
+
+    final Match3Turn turn = game.swap(10, 2).turn!;
+    final Match3TurnStep step = turn.steps.first;
+    expect(
+      step.runs.where((Match3RunSnapshot run) => run.cells.length == 3).length,
+      greaterThanOrEqualTo(2),
+    );
+    expect(step.createdSpecials[0]?.special, Match3Special.bomb);
+    expect(step.cleared, isNot(contains(0)));
+  });
+
+  test('無效交換也會留下回彈動畫腳本，但不扣步數', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 5,
+    );
+    game.loadBoardForTesting(_baseBoard());
+    final int moves = game.movesRemaining;
+    final Match3MoveResult result = game.swap(0, 1);
+    final Match3Turn turn = result.turn!;
+    expect(turn.valid, isFalse);
+    expect(turn.steps, isEmpty);
+    expect(turn.before[0]?.type, turn.afterSwap[1]?.type);
+    expect(turn.before[1]?.type, turn.afterSwap[0]?.type);
+    expect(game.board[0]?.type, turn.before[0]?.type);
+    expect(game.movesRemaining, moves);
+    expect(game.score, 0);
+  });
+
+  test('動畫事件不會改變種子結果或存檔格式', () {
+    final Match3Game a = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 20261205,
+    );
+    final Match3Game b = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 20261205,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0);
+    board[1] = const Match3Gem(0);
+    board[2] = const Match3Gem(1);
+    board[10] = const Match3Gem(0);
+    a.loadBoardForTesting(board);
+    b.loadBoardForTesting(board);
+
+    final Match3MoveResult resultA = a.swap(2, 10);
+    final Match3MoveResult resultB = b.swap(2, 10);
+    expect(resultA.gained, resultB.gained);
+    expect(resultA.cascades, resultB.cascades);
+    expect(a.score, b.score);
+    expect(a.toJson(), b.toJson());
+    expect(a.toJson().containsKey('turn'), isFalse);
+  });
+
+  test('特殊寶石交換會產生可播放的爆炸效果事件', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 11,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0, special: Match3Special.rocketH);
+    game.loadBoardForTesting(board);
+
+    final Match3MoveResult result = game.swap(0, 1);
+    expect(result.valid, isTrue);
+    final Match3TurnStep step = result.turn!.steps.first;
+    expect(
+      step.blasts.any(
+        (Match3Blast blast) => blast.kind == Match3BlastKind.rocketH,
+      ),
+      isTrue,
+    );
+    expect(step.falls, isNotEmpty);
+  });
 }

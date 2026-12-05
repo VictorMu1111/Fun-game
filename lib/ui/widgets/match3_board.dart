@@ -4,40 +4,314 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../engine/match3/match3_game.dart';
 
+const List<Color> _match3Colors = <Color>[
+  Color(0xFFE53935),
+  Color(0xFF1E88E5),
+  Color(0xFF43A047),
+  Color(0xFFFDD835),
+  Color(0xFF8E24AA),
+  Color(0xFFFB8C00),
+  Color(0xFF00ACC1),
+];
+
+const List<IconData> _match3Icons = <IconData>[
+  Icons.favorite,
+  Icons.water_drop,
+  Icons.eco,
+  Icons.star,
+  Icons.hexagon,
+  Icons.local_fire_department,
+  Icons.bolt,
+];
+
+Color _match3Color(Match3Gem gem, ColorScheme scheme) {
+  if (gem.type < 0) return scheme.surface;
+  return _match3Colors[gem.type % _match3Colors.length];
+}
+
 /// 三消盤面：以程式繪製的寶石、特殊寶石與果凍格。
-class Match3BoardView extends StatelessWidget {
+///
+/// 引擎一次會把整輪結算完，這裡用 [Match3Turn] 的逐格快照把交換、消除、
+/// 四消光束、特殊寶石效果與掉落重播成動畫。
+class Match3BoardView extends StatefulWidget {
   const Match3BoardView({
     super.key,
     required this.game,
     required this.selectedIndex,
     required this.onTapCell,
     this.enabled = true,
+    this.turn,
+    this.onTurnComplete,
+    this.onScoreStep,
   });
 
   final Match3Game game;
   final int? selectedIndex;
   final ValueChanged<int> onTapCell;
   final bool enabled;
+  final Match3Turn? turn;
+  final VoidCallback? onTurnComplete;
+  final ValueChanged<int>? onScoreStep;
 
-  static const List<Color> _colors = <Color>[
-    Color(0xFFE53935),
-    Color(0xFF1E88E5),
-    Color(0xFF43A047),
-    Color(0xFFFDD835),
-    Color(0xFF8E24AA),
-    Color(0xFFFB8C00),
-    Color(0xFF00ACC1),
-  ];
+  @override
+  State<Match3BoardView> createState() => _Match3BoardViewState();
+}
 
-  static const List<IconData> _icons = <IconData>[
-    Icons.favorite,
-    Icons.water_drop,
-    Icons.eco,
-    Icons.star,
-    Icons.hexagon,
-    Icons.local_fire_department,
-    Icons.bolt,
-  ];
+enum _BoardPhase { idle, swap, clear, fall, shuffle }
+
+class _GemVisual {
+  const _GemVisual({
+    required this.gem,
+    required this.row,
+    required this.col,
+    required this.scale,
+    required this.opacity,
+    required this.selected,
+  });
+
+  final Match3Gem gem;
+  final double row;
+  final double col;
+  final double scale;
+  final double opacity;
+  final bool selected;
+}
+
+class _Match3BoardViewState extends State<Match3BoardView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  List<Match3Gem?> _displayBoard = const <Match3Gem?>[];
+  List<Match3Gem?> _fallBoard = const <Match3Gem?>[];
+  Set<int> _clearing = <int>{};
+  Set<int> _jelly = <int>{};
+  Set<int> _jellyCleared = <int>{};
+  Map<int, Match3Gem> _createdSpecials = <int, Match3Gem>{};
+  List<Match3RunSnapshot> _runs = const <Match3RunSnapshot>[];
+  List<Match3Blast> _blasts = const <Match3Blast>[];
+  List<Match3Fall> _falls = const <Match3Fall>[];
+  int? _swapFirst;
+  int? _swapSecond;
+  bool _swapInvalid = false;
+  _BoardPhase _phase = _BoardPhase.idle;
+  int _token = 0;
+  bool _animating = false;
+  int _combo = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _displayBoard = widget.game.board;
+    _fallBoard = _displayBoard;
+    _syncJelly();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
+    final Match3Turn? initialTurn = widget.turn;
+    if (initialTurn != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.turn == initialTurn) {
+          _startTurn(initialTurn);
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant Match3BoardView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.game, oldWidget.game)) {
+      _token++;
+      _controller.stop();
+      _animating = false;
+      _resetVisuals();
+      _displayBoard = widget.game.board;
+      _fallBoard = _displayBoard;
+      _syncJelly();
+      return;
+    }
+    final Match3Turn? turn = widget.turn;
+    if (turn != null && !identical(turn, oldWidget.turn)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(widget.turn, turn)) {
+          _startTurn(turn);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _token++;
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _syncJelly() {
+    _jelly = <int>{
+      for (var index = 0; index < Match3Game.size * Match3Game.size; index++)
+        if (widget.game.jellyAt(index)) index,
+    };
+  }
+
+  void _resetVisuals() {
+    _phase = _BoardPhase.idle;
+    _clearing = <int>{};
+    _jellyCleared = <int>{};
+    _createdSpecials = <int, Match3Gem>{};
+    _runs = const <Match3RunSnapshot>[];
+    _blasts = const <Match3Blast>[];
+    _falls = const <Match3Fall>[];
+    _swapFirst = null;
+    _swapSecond = null;
+    _swapInvalid = false;
+    _combo = 0;
+  }
+
+  bool _alive(int token) => mounted && token == _token;
+
+  Future<bool> _play(Duration duration, Curve curve) async {
+    if (!mounted) return false;
+    _controller.stop();
+    _controller.duration = duration;
+    _controller.value = 0;
+    try {
+      await _controller.animateTo(1, duration: duration, curve: curve).orCancel;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _startTurn(Match3Turn turn) async {
+    final int token = ++_token;
+    _controller.stop();
+    setState(() {
+      _animating = true;
+      _phase = _BoardPhase.swap;
+      _displayBoard = List<Match3Gem?>.of(turn.before);
+      _fallBoard = _displayBoard;
+      _swapFirst = turn.first;
+      _swapSecond = turn.second;
+      _swapInvalid = !turn.valid;
+      _clearing = <int>{};
+      _jellyCleared = <int>{};
+      _createdSpecials = <int, Match3Gem>{};
+      _runs = const <Match3RunSnapshot>[];
+      _blasts = const <Match3Blast>[];
+      _falls = const <Match3Fall>[];
+      _combo = 0;
+      _jelly = Set<int>.of(turn.jellyBefore);
+    });
+
+    if (!turn.valid) {
+      if (!await _play(const Duration(milliseconds: 220), Curves.easeInOut) ||
+          !_alive(token)) {
+        return;
+      }
+      _finishTurn();
+      return;
+    }
+
+    if (!await _play(const Duration(milliseconds: 140), Curves.easeOutCubic) ||
+        !_alive(token)) {
+      return;
+    }
+    setState(() {
+      _displayBoard = List<Match3Gem?>.of(turn.afterSwap);
+      _fallBoard = _displayBoard;
+      _phase = _BoardPhase.clear;
+      _swapFirst = null;
+      _swapSecond = null;
+      _swapInvalid = false;
+    });
+
+    for (final Match3TurnStep step in turn.steps) {
+      if (!_alive(token)) return;
+      setState(() {
+        _phase = _BoardPhase.clear;
+        _combo = step.combo;
+        _displayBoard = List<Match3Gem?>.of(step.beforeClear);
+        _fallBoard = _displayBoard;
+        _jelly = Set<int>.of(step.jellyBefore);
+        _clearing = Set<int>.of(step.cleared);
+        _jellyCleared = Set<int>.of(step.jellyCleared);
+        _createdSpecials = Map<int, Match3Gem>.of(step.createdSpecials);
+        _runs = step.runs;
+        _blasts = step.blasts;
+        _falls = const <Match3Fall>[];
+      });
+      if (!await _play(const Duration(milliseconds: 230), Curves.easeIn) ||
+          !_alive(token)) {
+        return;
+      }
+
+      setState(() {
+        _phase = _BoardPhase.fall;
+        _displayBoard = List<Match3Gem?>.of(step.afterClear);
+        _fallBoard = List<Match3Gem?>.of(step.afterFall);
+        _jelly = Set<int>.of(step.jellyAfter);
+        _falls = step.falls;
+        _clearing = <int>{};
+        _jellyCleared = <int>{};
+        _createdSpecials = <int, Match3Gem>{};
+        _runs = const <Match3RunSnapshot>[];
+        _blasts = const <Match3Blast>[];
+      });
+      if (!await _play(const Duration(milliseconds: 260), Curves.easeInCubic) ||
+          !_alive(token)) {
+        return;
+      }
+
+      setState(() {
+        _phase = _BoardPhase.idle;
+        _displayBoard = List<Match3Gem?>.of(step.afterFall);
+        _fallBoard = _displayBoard;
+        _falls = const <Match3Fall>[];
+        _combo = 0;
+      });
+      widget.onScoreStep?.call(step.scoreAfter);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      if (!_alive(token)) return;
+    }
+
+    if (turn.shuffled) {
+      _syncJelly();
+      setState(() {
+        _phase = _BoardPhase.shuffle;
+        _displayBoard = List<Match3Gem?>.of(widget.game.board);
+        _fallBoard = _displayBoard;
+      });
+      if (!await _play(const Duration(milliseconds: 240), Curves.easeOut) ||
+          !_alive(token)) {
+        return;
+      }
+    }
+
+    _finishTurn();
+  }
+
+  void _finishTurn() {
+    if (!mounted) return;
+    _syncJelly();
+    setState(() {
+      _animating = false;
+      _phase = _BoardPhase.idle;
+      _displayBoard = widget.game.board;
+      _fallBoard = _displayBoard;
+      _clearing = <int>{};
+      _jellyCleared = <int>{};
+      _createdSpecials = <int, Match3Gem>{};
+      _runs = const <Match3RunSnapshot>[];
+      _blasts = const <Match3Blast>[];
+      _falls = const <Match3Fall>[];
+      _swapFirst = null;
+      _swapSecond = null;
+      _swapInvalid = false;
+      _combo = 0;
+    });
+    widget.onTurnComplete?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,29 +326,49 @@ class Match3BoardView extends StatelessWidget {
           child: SizedBox(
             width: side,
             height: side,
-            child: Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
+            child: RepaintBoundary(
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                children: <Widget>[
-                  for (var row = 0; row < Match3Game.size; row++)
-                    Expanded(
-                      child: Row(
+                child: Container(
+                  color: scheme.surfaceContainerHighest,
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (BuildContext context, Widget? child) {
+                      const double padding = 5;
+                      final double cell =
+                          (side - padding * 2) / Match3Game.size;
+                      return Stack(
+                        clipBehavior: Clip.hardEdge,
                         children: <Widget>[
-                          for (var col = 0; col < Match3Game.size; col++)
-                            Expanded(
-                              child: _cell(
-                                index: row * Match3Game.size + col,
-                                scheme: scheme,
+                          Positioned.fill(
+                            child: _backgroundLayer(cell, padding, scheme),
+                          ),
+                          ..._gemWidgets(cell, padding, scheme),
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: _Match3EffectsPainter(
+                                  phase: _phase,
+                                  progress: _controller.value,
+                                  cell: cell,
+                                  padding: padding,
+                                  runs: _runs,
+                                  blasts: _blasts,
+                                  clearing: _clearing,
+                                ),
                               ),
                             ),
+                          ),
+                          Positioned.fill(child: _inputLayer(cell, padding)),
+                          if (_combo > 1 &&
+                              (_phase == _BoardPhase.clear ||
+                                  _phase == _BoardPhase.fall))
+                            _comboBadge(cell, padding, scheme),
                         ],
-                      ),
-                    ),
-                ],
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -83,53 +377,263 @@ class Match3BoardView extends StatelessWidget {
     );
   }
 
-  Widget _cell({required int index, required ColorScheme scheme}) {
-    final Match3Gem? gem = game.gemAt(index);
-    final bool selected = selectedIndex == index;
-    final bool hasJelly = game.jellyAt(index);
-    final Color color = gem != null && gem.type >= 0
-        ? _colors[gem.type % _colors.length]
-        : scheme.surface;
-    return Padding(
-      padding: const EdgeInsets.all(2),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? () => onTapCell(index) : null,
-        child: AnimatedScale(
-          scale: selected ? 0.9 : 1,
-          duration: const Duration(milliseconds: 100),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            decoration: BoxDecoration(
-              color: hasJelly
-                  ? const Color(0xFF81D4FA).withValues(alpha: 0.45)
-                  : scheme.surface.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(9),
-              border: selected
-                  ? Border.all(color: scheme.primary, width: 2.5)
-                  : null,
-            ),
-            child: gem == null
-                ? null
-                : Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      if (hasJelly)
-                        Center(
-                          child: Icon(
-                            Icons.water_drop,
-                            size: 12,
-                            color: Colors.blue.shade700.withValues(alpha: 0.35),
-                          ),
-                        ),
-                      Center(child: _gemBody(gem, color)),
-                    ],
+  Widget _backgroundLayer(double cell, double padding, ColorScheme scheme) {
+    return Stack(
+      children: <Widget>[
+        for (var index = 0; index < Match3Game.size * Match3Game.size; index++)
+          _backgroundCell(index, cell, padding, scheme),
+      ],
+    );
+  }
+
+  Widget _backgroundCell(
+    int index,
+    double cell,
+    double padding,
+    ColorScheme scheme,
+  ) {
+    final bool selected = widget.selectedIndex == index;
+    final bool jellyCleared =
+        _phase == _BoardPhase.clear && _jellyCleared.contains(index);
+    final double jellyFade = jellyCleared
+        ? (1 - _controller.value).clamp(0.0, 1.0)
+        : 1.0;
+    final bool hasJelly = _jelly.contains(index) && jellyFade > 0.01;
+    return Positioned(
+      left: padding + (index % Match3Game.size) * cell,
+      top: padding + (index ~/ Match3Game.size) * cell,
+      width: cell,
+      height: cell,
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: hasJelly
+                ? const Color(0xFF81D4FA).withValues(alpha: 0.45 * jellyFade)
+                : scheme.surface.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(9),
+            border: selected
+                ? Border.all(color: scheme.primary, width: 2.5)
+                : null,
+          ),
+          child: hasJelly
+              ? Center(
+                  child: Icon(
+                    Icons.water_drop,
+                    size: 12,
+                    color: Colors.blue.shade700.withValues(
+                      alpha: 0.35 * jellyFade,
+                    ),
                   ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _gemWidgets(double cell, double padding, ColorScheme scheme) {
+    return <Widget>[
+      for (final _GemVisual visual in _gemVisuals())
+        Positioned(
+          left: padding + visual.col * cell,
+          top: padding + visual.row * cell,
+          width: cell,
+          height: cell,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: visual.opacity.clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: visual.scale,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(9),
+                      border: visual.selected
+                          ? Border.all(color: scheme.primary, width: 2.5)
+                          : null,
+                    ),
+                    child: _gemBody(
+                      visual.gem,
+                      _match3Color(visual.gem, scheme),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  List<_GemVisual> _gemVisuals() {
+    final double t = _controller.value;
+    final List<_GemVisual> visuals = <_GemVisual>[];
+    if (_phase == _BoardPhase.fall) {
+      for (final Match3Fall fall in _falls) {
+        final int destinationRow = fall.to ~/ Match3Game.size;
+        final int destinationCol = fall.to % Match3Game.size;
+        if (fall.from != null) {
+          final int from = fall.from!;
+          final Match3Gem? gem = _displayBoard[from];
+          if (gem == null) continue;
+          visuals.add(
+            _GemVisual(
+              gem: gem,
+              row: _lerp(
+                (from ~/ Match3Game.size).toDouble(),
+                destinationRow.toDouble(),
+                t,
+              ),
+              col: _lerp(
+                (from % Match3Game.size).toDouble(),
+                destinationCol.toDouble(),
+                t,
+              ),
+              scale: 1,
+              opacity: 1,
+              selected: false,
+            ),
+          );
+        } else {
+          final Match3Gem? gem = _fallBoard[fall.to];
+          if (gem == null) continue;
+          visuals.add(
+            _GemVisual(
+              gem: gem,
+              row: _lerp(-1.0 - fall.spawnDepth, destinationRow.toDouble(), t),
+              col: destinationCol.toDouble(),
+              scale: 1 + 0.05 * (1 - t),
+              opacity: 1,
+              selected: false,
+            ),
+          );
+        }
+      }
+      return visuals;
+    }
+
+    for (var index = 0; index < Match3Game.size * Match3Game.size; index++) {
+      Match3Gem? gem = _displayBoard[index];
+      if (gem == null) continue;
+      double row = (index ~/ Match3Game.size).toDouble();
+      double col = (index % Match3Game.size).toDouble();
+      double scale = 1;
+      double opacity = 1;
+      bool selected = widget.selectedIndex == index;
+
+      if (_phase == _BoardPhase.swap &&
+          _swapFirst != null &&
+          _swapSecond != null) {
+        final bool isFirst = index == _swapFirst;
+        final bool isSecond = index == _swapSecond;
+        if (isFirst || isSecond) {
+          final int other = isFirst ? _swapSecond! : _swapFirst!;
+          final double progress = _swapInvalid ? math.sin(math.pi * t) : t;
+          row = _lerp(row, (other ~/ Match3Game.size).toDouble(), progress);
+          col = _lerp(col, (other % Match3Game.size).toDouble(), progress);
+          scale = 1 - 0.06 * math.sin(math.pi * progress);
+        }
+      }
+
+      if (_phase == _BoardPhase.clear) {
+        final Match3Gem? created = _createdSpecials[index];
+        if (created != null) {
+          final double pop = ((t - 0.58) / 0.42).clamp(0.0, 1.0);
+          if (pop > 0) {
+            gem = created;
+            scale = 0.35 + 0.65 * Curves.easeOutBack.transform(pop);
+            selected = false;
+          }
+        } else if (_clearing.contains(index)) {
+          final double p = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+          scale = 1 - 0.9 * Curves.easeIn.transform(p);
+          opacity = 1 - p;
+        }
+      }
+
+      if (_phase == _BoardPhase.shuffle) {
+        scale = 0.96 + 0.04 * t;
+        opacity = 0.55 + 0.45 * t;
+      }
+
+      if (selected) scale *= 0.9;
+      visuals.add(
+        _GemVisual(
+          gem: gem,
+          row: row,
+          col: col,
+          scale: scale,
+          opacity: opacity,
+          selected: selected,
+        ),
+      );
+    }
+    return visuals;
+  }
+
+  Widget _inputLayer(double cell, double padding) {
+    return Stack(
+      children: <Widget>[
+        for (var index = 0; index < Match3Game.size * Match3Game.size; index++)
+          Positioned(
+            left: padding + (index % Match3Game.size) * cell,
+            top: padding + (index ~/ Match3Game.size) * cell,
+            width: cell,
+            height: cell,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.enabled && !_animating
+                  ? () => widget.onTapCell(index)
+                  : null,
+              child: const SizedBox.expand(),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _comboBadge(double cell, double padding, ColorScheme scheme) {
+    final double fade = _phase == _BoardPhase.fall
+        ? (1 - _controller.value).clamp(0.0, 1.0)
+        : 1.0;
+    return Positioned(
+      top: padding + cell * 0.35,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: Center(
+          child: Opacity(
+            opacity: fade,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.9),
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                  ),
+                ],
+              ),
+              child: Text(
+                '連鎖 ×$_combo',
+                style: TextStyle(
+                  color: scheme.onPrimary,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
+
+  double _lerp(double a, double b, double t) => a + (b - a) * t;
 
   Widget _gemBody(Match3Gem gem, Color color) {
     if (gem.isRainbow) {
@@ -153,7 +657,7 @@ class Match3BoardView extends StatelessWidget {
         ),
       );
     }
-    final IconData icon = _icons[gem.type % _icons.length];
+    final IconData icon = _match3Icons[gem.type % _match3Icons.length];
     return Container(
       margin: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -198,4 +702,154 @@ class Match3BoardView extends StatelessWidget {
     Match3Special.bomb => Icons.brightness_7,
     Match3Special.rainbow => Icons.auto_awesome,
   };
+}
+
+class _Match3EffectsPainter extends CustomPainter {
+  _Match3EffectsPainter({
+    required this.phase,
+    required this.progress,
+    required this.cell,
+    required this.padding,
+    required this.runs,
+    required this.blasts,
+    required this.clearing,
+  });
+
+  final _BoardPhase phase;
+  final double progress;
+  final double cell;
+  final double padding;
+  final List<Match3RunSnapshot> runs;
+  final List<Match3Blast> blasts;
+  final Set<int> clearing;
+
+  Offset _center(int index) {
+    return Offset(
+      padding + (index % Match3Game.size + 0.5) * cell,
+      padding + (index ~/ Match3Game.size + 0.5) * cell,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (phase != _BoardPhase.clear) return;
+    final double t = progress.clamp(0.0, 1.0);
+    _paintRuns(canvas, t);
+    _paintBlasts(canvas, t);
+    _paintFlash(canvas, t);
+  }
+
+  void _paintRuns(Canvas canvas, double t) {
+    final double sweep = (t / 0.62).clamp(0.0, 1.0);
+    for (final Match3RunSnapshot run in runs) {
+      if (run.cells.length < 3) continue;
+      final Color color = _match3Colors[run.type % _match3Colors.length];
+      final Offset start = _center(run.cells.first);
+      final Offset end = _center(run.cells.last);
+      final Offset current = Offset.lerp(start, end, sweep)!;
+      final Paint beam = Paint()
+        ..color = color.withValues(alpha: 0.62)
+        ..strokeWidth = cell * 0.34
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke
+        ..blendMode = BlendMode.plus;
+      canvas.drawLine(start, current, beam);
+      if (sweep >= 0.98) {
+        final Paint glow = Paint()
+          ..color = color.withValues(alpha: 0.32)
+          ..strokeWidth = cell * 0.58
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = BlendMode.plus;
+        canvas.drawLine(start, end, glow);
+      }
+      final Paint head = Paint()
+        ..color = Colors.white.withValues(alpha: 0.85 * (1 - sweep));
+      canvas.drawCircle(current, cell * 0.16, head);
+    }
+  }
+
+  void _paintBlasts(Canvas canvas, double t) {
+    final double reveal = Curves.easeOut.transform(t);
+    for (final Match3Blast blast in blasts) {
+      final Offset origin = _center(blast.origin);
+      switch (blast.kind) {
+        case Match3BlastKind.rocketH:
+          final Paint beam = Paint()
+            ..color = Colors.white.withValues(alpha: 0.75 * (1 - t))
+            ..strokeWidth = cell * 0.34
+            ..strokeCap = StrokeCap.round
+            ..blendMode = BlendMode.plus;
+          final Offset left = Offset(padding + cell * 0.5, origin.dy);
+          final Offset right = Offset(
+            padding + cell * (Match3Game.size - 0.5),
+            origin.dy,
+          );
+          canvas.drawLine(
+            Offset.lerp(origin, left, reveal)!,
+            Offset.lerp(origin, right, reveal)!,
+            beam,
+          );
+        case Match3BlastKind.rocketV:
+          final Paint beam = Paint()
+            ..color = Colors.white.withValues(alpha: 0.75 * (1 - t))
+            ..strokeWidth = cell * 0.34
+            ..strokeCap = StrokeCap.round
+            ..blendMode = BlendMode.plus;
+          final Offset top = Offset(origin.dx, padding + cell * 0.5);
+          final Offset bottom = Offset(
+            origin.dx,
+            padding + cell * (Match3Game.size - 0.5),
+          );
+          canvas.drawLine(
+            Offset.lerp(origin, top, reveal)!,
+            Offset.lerp(origin, bottom, reveal)!,
+            beam,
+          );
+        case Match3BlastKind.bomb:
+          final Paint ring = Paint()
+            ..color = const Color(0xFFFFB74D).withValues(alpha: 0.8 * (1 - t))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cell * 0.22;
+          canvas.drawCircle(origin, cell * 1.7 * reveal, ring);
+          final Paint core = Paint()
+            ..color = Colors.white.withValues(alpha: 0.35 * (1 - t))
+            ..style = PaintingStyle.fill;
+          canvas.drawCircle(origin, cell * 1.1 * reveal, core);
+        case Match3BlastKind.rainbow:
+          final Paint flash = Paint()
+            ..color = Colors.white.withValues(alpha: 0.26 * (1 - t))
+            ..style = PaintingStyle.fill;
+          canvas.drawRect(canvas.getLocalClipBounds(), flash);
+          final Paint ring = Paint()
+            ..color = Colors.white.withValues(alpha: 0.7 * (1 - t))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cell * 0.3;
+          canvas.drawCircle(origin, cell * 7.5 * reveal, ring);
+      }
+    }
+  }
+
+  void _paintFlash(Canvas canvas, double t) {
+    final double alpha = 0.2 * (1 - t);
+    if (alpha <= 0) return;
+    final Paint paint = Paint()..color = Colors.white.withValues(alpha: alpha);
+    for (final int index in clearing) {
+      final double row = (index ~/ Match3Game.size).toDouble();
+      final double col = (index % Match3Game.size).toDouble();
+      final Rect rect = Rect.fromLTWH(
+        padding + col * cell + 3,
+        padding + row * cell + 3,
+        cell - 6,
+        cell - 6,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(cell * 0.18)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _Match3EffectsPainter oldDelegate) => true;
 }
