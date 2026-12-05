@@ -4,11 +4,11 @@
 
 ## 下載 APK
 
+- [brain-games-v1.1.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.0/brain-games-v1.1.0-arm64.apk)（最新版，arm64，約 23 MB）
 - [brain-games-v1.0.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.0.0/brain-games-v1.0.0-arm64.apk)（舊版，arm64）
 - [所有 Releases](https://github.com/VictorMu1111/Fun-game/releases)
 
 > Repo 目前是 Private；家人需先被加入 collaborator 才能下載。APK 使用 debug 簽章，適合側載安裝。
-> `v1.1.0`（新增 2048 與寶石消消樂）建置完成後，請以 Releases 頁面上的最新 APK 為準。
 
 目前包含四款遊戲：
 
