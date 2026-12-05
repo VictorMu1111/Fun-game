@@ -332,4 +332,37 @@ void main() {
     );
     expect(step.falls, isNotEmpty);
   });
+
+  test('彩虹＋彩虹交換會產生全盤衝擊波事件', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 12,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(-1, special: Match3Special.rainbow);
+    board[1] = const Match3Gem(-1, special: Match3Special.rainbow);
+    game.loadBoardForTesting(board);
+
+    final Match3MoveResult result = game.swap(0, 1);
+    expect(result.valid, isTrue);
+    final Match3TurnStep step = result.turn!.steps.first;
+    expect(step.cleared.length, 64);
+    expect(
+      step.blasts.where(
+        (Match3Blast blast) => blast.kind == Match3BlastKind.rainbowRainbow,
+      ),
+      hasLength(1),
+    );
+    expect(
+      step.blasts.any(
+        (Match3Blast blast) => blast.kind == Match3BlastKind.rainbow,
+      ),
+      isFalse,
+    );
+    final Match3Blast superBlast = step.blasts.singleWhere(
+      (Match3Blast blast) => blast.kind == Match3BlastKind.rainbowRainbow,
+    );
+    expect(superBlast.cells.length, 64);
+  });
 }

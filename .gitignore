@@ -49,3 +49,6 @@ app.*.map.json
 
 # macOS duplicate files created by Finder
 **/ic_launcher 2.png
+
+# Side-load release APKs kept at repo root for local distribution
+/brain-games-v*.apk

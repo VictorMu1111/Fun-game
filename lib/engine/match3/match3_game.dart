@@ -30,7 +30,7 @@ class Match3Gem {
   }
 }
 
-enum Match3BlastKind { rocketH, rocketV, bomb, rainbow }
+enum Match3BlastKind { rocketH, rocketV, bomb, rainbow, rainbowRainbow }
 
 /// 一輪消除中，盤面上完整的一條連線（給四消／五消光束動畫用）。
 class Match3RunSnapshot {
@@ -405,6 +405,7 @@ class Match3Game extends ChangeNotifier {
 
     if (rainbow || !matched) {
       final List<_Match3Run> runs = _findRuns();
+      final bool doubleRainbow = firstGem.isRainbow && secondGem.isRainbow;
       final Set<int> initial = rainbow
           ? _rainbowSwapClear(firstGem, secondGem)
           : <int>{
@@ -414,6 +415,22 @@ class Match3Game extends ChangeNotifier {
               ..._specialEffect(second),
             };
       final _ClearInfo info = _clearCells(initial, -1, 1, runs: runs);
+      if (doubleRainbow) {
+        // 兩顆彩虹互換時，取代兩個較弱的單彩虹爆炸，給盤面一個完整事件。
+        // 這裡只調整動畫事件，不重跑任何隨機數，種子與存檔結果維持不變。
+        info.blasts.removeWhere(
+          (Match3Blast blast) => blast.kind == Match3BlastKind.rainbow,
+        );
+        info.blasts.add(
+          Match3Blast(
+            kind: Match3BlastKind.rainbowRainbow,
+            origin: second,
+            cells: Set<int>.unmodifiable(<int>{
+              for (var index = 0; index < size * size; index++) index,
+            }),
+          ),
+        );
+      }
       final List<Match3Gem?> afterClear = _snapshotBoard();
       final List<Match3Fall> falls = _collapse();
       final List<Match3Gem?> afterFall = _snapshotBoard();

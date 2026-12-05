@@ -77,6 +77,13 @@ class _GemVisual {
   final bool selected;
 }
 
+class _RunCellLookup {
+  const _RunCellLookup(this.run, this.position);
+
+  final Match3RunSnapshot run;
+  final int position;
+}
+
 class _Match3BoardViewState extends State<Match3BoardView>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
@@ -92,6 +99,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
   int? _swapFirst;
   int? _swapSecond;
   bool _swapInvalid = false;
+  int? _superRainbowOrigin;
   _BoardPhase _phase = _BoardPhase.idle;
   int _token = 0;
   bool _animating = false;
@@ -165,6 +173,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
     _swapFirst = null;
     _swapSecond = null;
     _swapInvalid = false;
+    _superRainbowOrigin = null;
     _combo = 0;
   }
 
@@ -194,6 +203,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
       _swapFirst = turn.first;
       _swapSecond = turn.second;
       _swapInvalid = !turn.valid;
+      _superRainbowOrigin = null;
       _clearing = <int>{};
       _jellyCleared = <int>{};
       _createdSpecials = <int, Match3Gem>{};
@@ -228,6 +238,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
 
     for (final Match3TurnStep step in turn.steps) {
       if (!_alive(token)) return;
+      final int? superOrigin = _rainbowRainbowOrigin(step);
+      final Duration clearDuration = _clearDuration(step);
       setState(() {
         _phase = _BoardPhase.clear;
         _combo = step.combo;
@@ -239,9 +251,13 @@ class _Match3BoardViewState extends State<Match3BoardView>
         _createdSpecials = Map<int, Match3Gem>.of(step.createdSpecials);
         _runs = step.runs;
         _blasts = step.blasts;
+        _superRainbowOrigin = superOrigin;
         _falls = const <Match3Fall>[];
       });
-      if (!await _play(const Duration(milliseconds: 230), Curves.easeIn) ||
+      if (!await _play(
+            clearDuration,
+            superOrigin != null ? Curves.easeInOut : Curves.easeIn,
+          ) ||
           !_alive(token)) {
         return;
       }
@@ -257,6 +273,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
         _createdSpecials = <int, Match3Gem>{};
         _runs = const <Match3RunSnapshot>[];
         _blasts = const <Match3Blast>[];
+        _superRainbowOrigin = null;
       });
       if (!await _play(const Duration(milliseconds: 260), Curves.easeInCubic) ||
           !_alive(token)) {
@@ -308,9 +325,34 @@ class _Match3BoardViewState extends State<Match3BoardView>
       _swapFirst = null;
       _swapSecond = null;
       _swapInvalid = false;
+      _superRainbowOrigin = null;
       _combo = 0;
     });
     widget.onTurnComplete?.call();
+  }
+
+  int? _rainbowRainbowOrigin(Match3TurnStep step) {
+    for (final Match3Blast blast in step.blasts) {
+      if (blast.kind == Match3BlastKind.rainbowRainbow) return blast.origin;
+    }
+    return null;
+  }
+
+  Duration _clearDuration(Match3TurnStep step) {
+    if (step.blasts.any(
+      (Match3Blast blast) => blast.kind == Match3BlastKind.rainbowRainbow,
+    )) {
+      return const Duration(milliseconds: 680);
+    }
+    if (step.blasts.any(
+      (Match3Blast blast) => blast.kind == Match3BlastKind.rainbow,
+    )) {
+      return const Duration(milliseconds: 420);
+    }
+    if (step.runs.any((Match3RunSnapshot run) => run.cells.length >= 4)) {
+      return const Duration(milliseconds: 360);
+    }
+    return const Duration(milliseconds: 230);
   }
 
   @override
@@ -539,17 +581,50 @@ class _Match3BoardViewState extends State<Match3BoardView>
 
       if (_phase == _BoardPhase.clear) {
         final Match3Gem? created = _createdSpecials[index];
+        final bool willVanish = _clearing.contains(index) || created != null;
+        if (willVanish) {
+          final _RunCellLookup? runCell = _runCellFor(index);
+          double start;
+          double end;
+          if (_superRainbowOrigin != null) {
+            // 彩虹＋彩虹：由交換點向外擴散，讓 64 格依序被彩虹波掃掉。
+            final int origin = _superRainbowOrigin!;
+            final int rowDistance =
+                ((index ~/ Match3Game.size) - (origin ~/ Match3Game.size))
+                    .abs();
+            final int colDistance =
+                ((index % Match3Game.size) - (origin % Match3Game.size)).abs();
+            final double distance =
+                (rowDistance + colDistance) / (2 * (Match3Game.size - 1));
+            start = 0.03 + 0.34 * Curves.easeOut.transform(distance);
+            end = 1.0;
+          } else if (runCell != null) {
+            // 四消／五消：從連線一端依序縮小消失，整條都清空後才彈出特殊寶石。
+            final double position =
+                runCell.position / math.max(1, runCell.run.length - 1);
+            start = 0.04 + 0.10 * position;
+            end = 0.62;
+          } else if (created != null) {
+            start = 0.10;
+            end = 0.60;
+          } else {
+            start = 0.10;
+            end = 0.86;
+          }
+          final double p = ((t - start) / (end - start)).clamp(0.0, 1.0);
+          final double pulse = 1 + 0.18 * math.sin(math.pi * p);
+          scale = math.max(0.04, pulse - 1.05 * Curves.easeIn.transform(p));
+          opacity = (1 - p).clamp(0.0, 1.0);
+          selected = false;
+        }
         if (created != null) {
-          final double pop = ((t - 0.58) / 0.42).clamp(0.0, 1.0);
+          final double pop = ((t - 0.64) / 0.36).clamp(0.0, 1.0);
           if (pop > 0) {
             gem = created;
             scale = 0.35 + 0.65 * Curves.easeOutBack.transform(pop);
+            opacity = 1;
             selected = false;
           }
-        } else if (_clearing.contains(index)) {
-          final double p = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
-          scale = 1 - 0.9 * Curves.easeIn.transform(p);
-          opacity = 1 - p;
         }
       }
 
@@ -571,6 +646,15 @@ class _Match3BoardViewState extends State<Match3BoardView>
       );
     }
     return visuals;
+  }
+
+  _RunCellLookup? _runCellFor(int index) {
+    for (final Match3RunSnapshot run in _runs) {
+      if (run.cells.length < 4) continue;
+      final int position = run.cells.indexOf(index);
+      if (position >= 0) return _RunCellLookup(run, position);
+    }
+    return null;
   }
 
   Widget _inputLayer(double cell, double padding) {
@@ -735,41 +819,126 @@ class _Match3EffectsPainter extends CustomPainter {
     if (phase != _BoardPhase.clear) return;
     final double t = progress.clamp(0.0, 1.0);
     _paintRuns(canvas, t);
-    _paintBlasts(canvas, t);
+    _paintBlasts(canvas, size, t);
     _paintFlash(canvas, t);
   }
 
   void _paintRuns(Canvas canvas, double t) {
-    final double sweep = (t / 0.62).clamp(0.0, 1.0);
     for (final Match3RunSnapshot run in runs) {
       if (run.cells.length < 3) continue;
+      final bool big = run.cells.length >= 4;
+      final double sweep = (t / (big ? 0.55 : 0.62)).clamp(0.0, 1.0);
       final Color color = _match3Colors[run.type % _match3Colors.length];
       final Offset start = _center(run.cells.first);
       final Offset end = _center(run.cells.last);
       final Offset current = Offset.lerp(start, end, sweep)!;
-      final Paint beam = Paint()
-        ..color = color.withValues(alpha: 0.62)
-        ..strokeWidth = cell * 0.34
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke
-        ..blendMode = BlendMode.plus;
-      canvas.drawLine(start, current, beam);
-      if (sweep >= 0.98) {
-        final Paint glow = Paint()
-          ..color = color.withValues(alpha: 0.32)
-          ..strokeWidth = cell * 0.58
+
+      if (big) {
+        // 四消／五消先鋪一條較寬的底色光帶，讓「整排」在視覺上先亮起來。
+        final Rect band = Rect.fromPoints(start, end).inflate(cell * 0.38);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(band, Radius.circular(cell * 0.42)),
+          Paint()
+            ..color = color.withValues(alpha: 0.16)
+            ..blendMode = BlendMode.plus,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(band, Radius.circular(cell * 0.42)),
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.30 * (1 - t))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cell * 0.07
+            ..blendMode = BlendMode.plus,
+        );
+      }
+
+      // 光束頭掃過整條連線：外層彩色光暈＋內層白色核心。
+      canvas.drawLine(
+        start,
+        current,
+        Paint()
+          ..color = color.withValues(alpha: big ? 0.42 : 0.62)
+          ..strokeWidth = cell * (big ? 0.72 : 0.34)
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke
-          ..blendMode = BlendMode.plus;
-        canvas.drawLine(start, end, glow);
+          ..blendMode = BlendMode.plus,
+      );
+      canvas.drawLine(
+        start,
+        current,
+        Paint()
+          ..color = Colors.white.withValues(alpha: big ? 0.92 : 0.55)
+          ..strokeWidth = cell * (big ? 0.17 : 0.08)
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = BlendMode.plus,
+      );
+
+      if (sweep >= 0.98) {
+        final double after = big
+            ? (1 - ((t - 0.55) / 0.45).clamp(0.0, 1.0))
+            : (1 - ((t - 0.62) / 0.38).clamp(0.0, 1.0));
+        final double glow = after.clamp(0.0, 1.0);
+        canvas.drawLine(
+          start,
+          end,
+          Paint()
+            ..color = color.withValues(alpha: 0.44 * glow)
+            ..strokeWidth = cell * 0.82
+            ..strokeCap = StrokeCap.round
+            ..blendMode = BlendMode.plus,
+        );
+        canvas.drawLine(
+          start,
+          end,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.86 * glow)
+            ..strokeWidth = cell * 0.14
+            ..strokeCap = StrokeCap.round
+            ..blendMode = BlendMode.plus,
+        );
       }
+
       final Paint head = Paint()
-        ..color = Colors.white.withValues(alpha: 0.85 * (1 - sweep));
-      canvas.drawCircle(current, cell * 0.16, head);
+        ..color = Colors.white.withValues(alpha: 0.92 * (1 - sweep))
+        ..blendMode = BlendMode.plus;
+      canvas.drawCircle(current, cell * (big ? 0.24 : 0.16), head);
+      if (big) {
+        canvas.drawCircle(
+          current,
+          cell * 0.44,
+          Paint()
+            ..color = color.withValues(alpha: 0.32 * (1 - sweep))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cell * 0.08
+            ..blendMode = BlendMode.plus,
+        );
+      }
+
+      if (big) {
+        for (var index = 0; index < run.cells.length; index++) {
+          final double hit = (sweep * run.cells.length - index).clamp(0.0, 1.0);
+          if (hit <= 0) continue;
+          final Offset center = _center(run.cells[index]);
+          final double alpha = (1 - hit) * 0.8;
+          for (var spark = 0; spark < 6; spark++) {
+            final double angle =
+                spark * math.pi / 3 + index * 0.71 + run.type * 0.3;
+            final double distance = cell * (0.18 + 0.55 * hit);
+            canvas.drawCircle(
+              center + Offset(math.cos(angle), math.sin(angle)) * distance,
+              cell * 0.055,
+              Paint()
+                ..color = Colors.white.withValues(alpha: alpha)
+                ..blendMode = BlendMode.plus,
+            );
+          }
+        }
+      }
     }
   }
 
-  void _paintBlasts(Canvas canvas, double t) {
+  void _paintBlasts(Canvas canvas, Size canvasSize, double t) {
     final double reveal = Curves.easeOut.transform(t);
     for (final Match3Blast blast in blasts) {
       final Offset origin = _center(blast.origin);
@@ -826,15 +995,123 @@ class _Match3EffectsPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = cell * 0.3;
           canvas.drawCircle(origin, cell * 7.5 * reveal, ring);
+        case Match3BlastKind.rainbowRainbow:
+          _paintRainbowRainbow(canvas, canvasSize, origin, t);
+      }
+    }
+  }
+
+  void _paintRainbowRainbow(
+    Canvas canvas,
+    Size canvasSize,
+    Offset origin,
+    double t,
+  ) {
+    final double fade = (1 - t).clamp(0.0, 1.0);
+    if (fade <= 0) return;
+    final Rect bounds = Offset.zero & canvasSize;
+    final double maxRadius = canvasSize.longestSide * 1.15;
+
+    // 第一拍：整盤白閃，明確告訴玩家「這次是全盤事件」。
+    final double flash = (1 - t / 0.16).clamp(0.0, 1.0);
+    if (flash > 0) {
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.56 * flash)
+          ..blendMode = BlendMode.plus,
+      );
+    }
+
+    // 第二拍：旋轉的彩虹洗屏，顏色會隨時間流動。
+    final List<Color> washColors = <Color>[
+      for (final Color color in _match3Colors)
+        color.withValues(alpha: 0.30 * fade),
+      _match3Colors.first.withValues(alpha: 0.30 * fade),
+    ];
+    final SweepGradient washGradient = SweepGradient(
+      colors: washColors,
+      transform: GradientRotation(t * math.pi * 2),
+    );
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = washGradient.createShader(bounds)
+        ..blendMode = BlendMode.plus,
+    );
+
+    // 第三拍：四層不同顏色的衝擊環，從交換點往外擴散。
+    for (var ringIndex = 0; ringIndex < 4; ringIndex++) {
+      final double local = ((t - ringIndex * 0.07) / 0.72).clamp(0.0, 1.0);
+      if (local <= 0) continue;
+      final double radius = maxRadius * Curves.easeOutCubic.transform(local);
+      final Color color = _match3Colors[ringIndex % _match3Colors.length];
+      canvas.drawCircle(
+        origin,
+        radius,
+        Paint()
+          ..color = color.withValues(alpha: 0.85 * (1 - local))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = cell * (0.52 - ringIndex * 0.07) * (1 - local * 0.55)
+          ..blendMode = BlendMode.plus,
+      );
+    }
+
+    // 第四拍：放射光束與盤面星塵。
+    final double star = Curves.easeOut.transform(t.clamp(0.0, 1.0));
+    for (var ray = 0; ray < 20; ray++) {
+      final double angle =
+          ray * math.pi * 2 / 20 + t * math.pi * 0.7 + (ray.isEven ? 0 : 0.08);
+      final double length = maxRadius * 0.92 * star;
+      final Color color = _match3Colors[ray % _match3Colors.length];
+      canvas.drawLine(
+        origin + Offset(math.cos(angle), math.sin(angle)) * cell * 0.24,
+        origin + Offset(math.cos(angle), math.sin(angle)) * length,
+        Paint()
+          ..color = color.withValues(alpha: 0.52 * fade)
+          ..strokeWidth = cell * (ray.isEven ? 0.09 : 0.05)
+          ..strokeCap = StrokeCap.round
+          ..blendMode = BlendMode.plus,
+      );
+    }
+
+    for (var row = 0; row < Match3Game.size; row++) {
+      for (var col = 0; col < Match3Game.size; col++) {
+        final double seedPhase = row * 1.73 + col * 2.31;
+        final double delay = (row + col) / (2 * (Match3Game.size - 1)) * 0.28;
+        final double local = ((t - delay) / 0.62).clamp(0.0, 1.0);
+        if (local <= 0) continue;
+        final double jitterX = math.sin(seedPhase + t * 8) * cell * 0.22;
+        final double jitterY = math.cos(seedPhase * 1.4 + t * 7) * cell * 0.22;
+        final Offset starCenter = Offset(
+          padding + (col + 0.5) * cell + jitterX,
+          padding + (row + 0.5) * cell + jitterY,
+        );
+        final Color color =
+            _match3Colors[(row * 3 + col) % _match3Colors.length];
+        canvas.drawCircle(
+          starCenter,
+          cell * (0.035 + 0.08 * (1 - local)),
+          Paint()
+            ..color = color.withValues(alpha: 0.8 * (1 - local))
+            ..blendMode = BlendMode.plus,
+        );
       }
     }
   }
 
   void _paintFlash(Canvas canvas, double t) {
-    final double alpha = 0.2 * (1 - t);
+    final bool hasBigRun = runs.any(
+      (Match3RunSnapshot run) => run.cells.length >= 4,
+    );
+    final double alpha = (hasBigRun ? 0.34 : 0.2) * (1 - t);
     if (alpha <= 0) return;
     final Paint paint = Paint()..color = Colors.white.withValues(alpha: alpha);
-    for (final int index in clearing) {
+    final Set<int> flashCells = <int>{...clearing};
+    for (final Match3RunSnapshot run in runs) {
+      if (run.cells.length >= 4) flashCells.addAll(run.cells);
+    }
+    for (final int index in flashCells) {
       final double row = (index ~/ Match3Game.size).toDouble();
       final double col = (index % Match3Game.size).toDouble();
       final Rect rect = Rect.fromLTWH(

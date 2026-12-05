@@ -48,10 +48,10 @@ void main() {
     );
     await tester.pump();
     expect(completed, isFalse);
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(completed, isFalse);
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (completed) break;
+    }
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
@@ -128,6 +128,49 @@ void main() {
     );
     await tester.pump();
     for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (completed) break;
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(completed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('彩虹＋彩虹互換會播放全盤衝擊波並完成', (WidgetTester tester) async {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 12,
+    );
+    final List<Match3Gem?> cells = _board();
+    cells[0] = const Match3Gem(-1, special: Match3Special.rainbow);
+    cells[1] = const Match3Gem(-1, special: Match3Special.rainbow);
+    game.loadBoardForTesting(cells);
+    final Match3Turn turn = game.swap(0, 1).turn!;
+    addTearDown(game.dispose);
+
+    var completed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 360,
+              height: 360,
+              child: Match3BoardView(
+                game: game,
+                selectedIndex: null,
+                onTapCell: (_) {},
+                turn: turn,
+                onTurnComplete: () => completed = true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       if (completed) break;
     }

@@ -4,7 +4,8 @@
 
 ## 下載 APK
 
-- [brain-games-v1.1.1-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.1/brain-games-v1.1.1-arm64.apk)（最新版，arm64，約 24 MB）
+- [brain-games-v1.1.2-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.2/brain-games-v1.1.2-arm64.apk)（最新版，arm64，約 24 MB）
+- [brain-games-v1.1.1-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.1/brain-games-v1.1.1-arm64.apk)（舊版，arm64）
 - [brain-games-v1.1.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.0/brain-games-v1.1.0-arm64.apk)（舊版，arm64）
 - [brain-games-v1.0.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.0.0/brain-games-v1.0.0-arm64.apk)（舊版，arm64）
 - [所有 Releases](https://github.com/VictorMu1111/Fun-game/releases)
@@ -82,7 +83,7 @@ lib/
     profile_sheet.dart       玩家切換／新增、今日家人成績
     puzzle_loader.dart       在 Isolate 產生題目（避免大盤面卡 UI）
     widgets/                 數織、踩地雷、2048、三消盤面、完成圖縮圖、載入對話框
-test/                        65 個單元／元件測試
+test/                        67 個單元／元件測試
 tool/                        生成器效能與正確性驗證腳本
 ```
 
@@ -123,7 +124,7 @@ APK 產出位置：`build/app/outputs/flutter-apk/app-release.apk`
 - **踩地雷「不用猜」**：模擬人類已知資訊（已翻開數字、旗子）反覆套用三種規則，直到沒有新資訊；能翻開所有安全格才算通過。生成器先保留開局 3×3 安全區，再隨機埋雷並重試；同一個 seed 一定產生同一盤。
 - **每日挑戰**：`DailyChallenge.seedFor(date)`（例如 2026-12-05 → 20261205）餵給生成器。只要 App 版本相同，家人的題目／棋盤就會相同。2048 與三消使用可保存狀態的 LCG（`SeededRandom`），因此每日同盤、存檔續玩也不會走鐘。
 - **三消規則**：8×8 盤面、5–7 種寶石；每次交換先檢查是否能連成 3 個以上，無效交換會換回且不扣步數。消除後重力落下並重複檢查連鎖；4 連給火箭、5 連給彩虹、L／T 交集給炸彈。死盤會自動重排，不扣步數。戰役關卡的分數、收集、果凍目標全部達成即過關。
-- **三消動畫**：引擎輸出每一次交換的回合腳本（交換、每段連鎖的消除／掉落、特殊寶石爆炸、逐步分數），畫面只負責播放；不改變亂數、規則或存檔格式。四消會先掃過完整 4 格再生成火箭，五消與 L／T 也有對應光束，連鎖時會逐段播放。
+- **三消動畫**：引擎輸出每一次交換的回合腳本（交換、每段連鎖的消除／掉落、特殊寶石爆炸、逐步分數），畫面只負責播放；不改變亂數、規則或存檔格式。四消／五消會讓整條連線依序消失、掃過加粗光束與火花，最後才在獎勵格彈出火箭或彩虹；彩虹＋彩虹互換有全盤白閃、旋轉彩虹洗屏、衝擊環、放射光束與星塵，連鎖時會逐段播放。
 - **儲存**：SharedPreferences 搭配 JSON；數織圖鑑用 base64 包裝的 1-bit 點陣圖，避免體積過大。紀錄最多保留 600 筆、圖鑑 150 張。
 
 ## 注意事項
