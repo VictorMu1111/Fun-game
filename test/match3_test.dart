@@ -333,6 +333,56 @@ void main() {
     expect(step.falls, isNotEmpty);
   });
 
+  test('特殊火箭會真的消除整條連線，不只播放動畫', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 13,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0, special: Match3Special.rocketH);
+    game.loadBoardForTesting(board);
+
+    final Match3Turn turn = game.swap(0, 1).turn!;
+    final Match3TurnStep step = turn.steps.first;
+    expect(step.cleared, containsAll(<int>[for (var i = 0; i < 8; i++) i]));
+    expect(step.blasts.single.kind, Match3BlastKind.rocketH);
+    expect(step.blasts.single.origin, 1);
+    expect(step.blasts.single.cells.length, 8);
+  });
+
+  test('彩虹交換只清除選定顏色，且光束顏色與目標一致', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 14,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(-1, special: Match3Special.rainbow);
+    board[20] = const Match3Gem(-1, special: Match3Special.rainbow);
+    game.loadBoardForTesting(board);
+
+    final Match3Turn turn = game.swap(0, 1).turn!;
+    final Match3TurnStep step = turn.steps.first;
+    final Set<int> expected = <int>{
+      for (var i = 0; i < 64; i++)
+        if (turn.afterSwap[i]?.type == 1 ||
+            (turn.afterSwap[i]?.isRainbow ?? false))
+          i,
+    };
+    expect(expected.length, greaterThan(1));
+    expect(step.cleared, expected);
+
+    final List<Match3Blast> rainbows = step.blasts
+        .where((Match3Blast blast) => blast.kind == Match3BlastKind.rainbow)
+        .toList();
+    expect(rainbows, hasLength(2));
+    for (final Match3Blast blast in rainbows) {
+      expect(blast.type, 1);
+      expect(blast.cells, expected);
+    }
+  });
+
   test('彩虹＋彩虹交換會產生全盤衝擊波事件', () {
     final Match3Game game = Match3Game.newGame(
       level: Match3Campaign.level(1),

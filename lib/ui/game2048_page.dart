@@ -32,6 +32,7 @@ class _Game2048PageState extends State<Game2048Page>
   bool _haptics = true;
   bool _resultShown = false;
   bool _winRecorded = false;
+  bool _paused = false;
 
   @override
   void initState() {
@@ -40,7 +41,14 @@ class _Game2048PageState extends State<Game2048Page>
     _sound = widget.storage.sound;
     _haptics = widget.storage.haptics;
     _winRecorded = _game.continuedAfterWin;
+    _paused = _game.paused;
     _game.addListener(_onStateChanged);
+    // 從存檔續玩時，存檔可能停在背景自動暫停的狀態。直接恢復遊戲，
+    // 不要讓玩家進到頁面後還被暫停遮罩擋住。
+    if (_paused && !_game.completed) {
+      _paused = false;
+      _game.togglePause();
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) _game.tick();
     });
@@ -70,6 +78,11 @@ class _Game2048PageState extends State<Game2048Page>
   }
 
   void _onStateChanged() {
+    if (!mounted) return;
+    // 暫停遮罩是頁面頂層 build 的內容，必須同步 setState 才會出現／消失。
+    if (_paused != _game.paused) {
+      setState(() => _paused = _game.paused);
+    }
     if (_game.completed && !_resultShown) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _showResult());
       return;
@@ -161,7 +174,7 @@ class _Game2048PageState extends State<Game2048Page>
                   _toolbar(theme),
                 ],
               ),
-              if (_game.paused) _pauseOverlay(theme),
+              if (_paused) _pauseOverlay(theme),
             ],
           ),
         ),
@@ -323,6 +336,9 @@ class _Game2048PageState extends State<Game2048Page>
   void _togglePause() {
     _feedback();
     _game.togglePause();
+    if (mounted && _paused != _game.paused) {
+      setState(() => _paused = _game.paused);
+    }
   }
 
   void _onMenu(String value) {
@@ -392,6 +408,7 @@ class _Game2048PageState extends State<Game2048Page>
       _game.removeListener(_onStateChanged);
       _game = next;
       _game.addListener(_onStateChanged);
+      _paused = _game.paused;
       _resultShown = false;
       _winRecorded = false;
     });

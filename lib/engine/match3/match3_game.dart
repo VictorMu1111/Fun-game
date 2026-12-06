@@ -53,11 +53,15 @@ class Match3Blast {
     required this.kind,
     required this.origin,
     required this.cells,
+    this.type = -1,
   });
 
   final Match3BlastKind kind;
   final int origin;
   final Set<int> cells;
+
+  /// 彩虹光束的目標顏色；-1 代表沒有單一顏色。
+  final int type;
 }
 
 /// 一顆寶石從來源格掉到目的格；[from] 為 null 代表從盤面上方新生成。
@@ -173,6 +177,14 @@ class _Reward {
 
   final Match3Gem gem;
   final int priority;
+}
+
+/// 一顆特殊寶石實際影響的格子與顏色（彩虹需要記住選中的顏色）。
+class _SpecialEffectInfo {
+  const _SpecialEffectInfo(this.cells, {this.type = -1});
+
+  final Set<int> cells;
+  final int type;
 }
 
 class _ClearInfo {
@@ -411,10 +423,30 @@ class Match3Game extends ChangeNotifier {
           : <int>{
               first,
               second,
-              ..._specialEffect(first),
-              ..._specialEffect(second),
+              ..._specialEffectFor(first).cells,
+              ..._specialEffectFor(second).cells,
             };
-      final _ClearInfo info = _clearCells(initial, -1, 1, runs: runs);
+      // 彩虹互換指定顏色後，盤面上被掃到的其他彩虹寶石也套用同一個
+      // 顏色，避免它們各自再抽一次顏色而連鎖清掉整個盤面。
+      Map<int, _SpecialEffectInfo>? overrides;
+      if (rainbow && !doubleRainbow) {
+        final int targetType = firstGem.isRainbow
+            ? secondGem.type
+            : firstGem.type;
+        overrides = <int, _SpecialEffectInfo>{};
+        for (var index = 0; index < size * size; index++) {
+          if (initial.contains(index) && (_board[index]?.isRainbow ?? false)) {
+            overrides[index] = _SpecialEffectInfo(initial, type: targetType);
+          }
+        }
+      }
+      final _ClearInfo info = _clearCells(
+        initial,
+        -1,
+        1,
+        runs: runs,
+        effectOverrides: overrides,
+      );
       if (doubleRainbow) {
         // 兩顆彩虹互換時，取代兩個較弱的單彩虹爆炸，給盤面一個完整事件。
         // 這裡只調整動畫事件，不重跑任何隨機數，種子與存檔結果維持不變。
@@ -675,6 +707,7 @@ class Match3Game extends ChangeNotifier {
     int preferred,
     int combo, {
     List<_Match3Run>? runs,
+    Map<int, _SpecialEffectInfo>? effectOverrides,
   }) {
     final List<_Match3Run> runList = runs ?? _findRuns();
     final Map<int, _Reward> rewards = _specialRewards(runList, preferred);
@@ -690,15 +723,20 @@ class Match3Game extends ChangeNotifier {
       final Match3Gem? gem = _board[index];
       if (gem == null) continue;
       if (gem.special != Match3Special.none) {
-        final Set<int> affected = _specialEffect(index);
+        final _SpecialEffectInfo effect =
+            effectOverrides?[index] ?? _specialEffectFor(index);
+        if (effect.cells.isEmpty) continue;
         blasts.add(
           Match3Blast(
             kind: _blastKind(gem.special),
             origin: index,
-            cells: Set<int>.unmodifiable(affected),
+            cells: Set<int>.unmodifiable(effect.cells),
+            type: effect.type,
           ),
         );
-        for (final int affectedIndex in affected) {
+        // 特殊寶石是真的把範圍內的寶石消掉，而不是只播放動畫。
+        for (final int affectedIndex in effect.cells) {
+          if (!rewards.containsKey(affectedIndex)) clear.add(affectedIndex);
           if (!visited.contains(affectedIndex)) queue.add(affectedIndex);
         }
       }
@@ -810,20 +848,24 @@ class Match3Game extends ChangeNotifier {
     return run.cells[run.cells.length ~/ 2];
   }
 
-  Set<int> _specialEffect(int index) {
+  _SpecialEffectInfo _specialEffectFor(int index) {
     final Match3Gem? gem = _board[index];
-    if (gem == null) return <int>{};
+    if (gem == null) return const _SpecialEffectInfo(<int>{});
     final int row = index ~/ size;
     final int col = index % size;
     switch (gem.special) {
       case Match3Special.none:
-        return <int>{};
+        return const _SpecialEffectInfo(<int>{});
       case Match3Special.rocketH:
-        return <int>{for (var c = 0; c < size; c++) row * size + c};
+        return _SpecialEffectInfo(<int>{
+          for (var c = 0; c < size; c++) row * size + c,
+        }, type: gem.type);
       case Match3Special.rocketV:
-        return <int>{for (var r = 0; r < size; r++) r * size + col};
+        return _SpecialEffectInfo(<int>{
+          for (var r = 0; r < size; r++) r * size + col,
+        }, type: gem.type);
       case Match3Special.bomb:
-        return <int>{
+        return _SpecialEffectInfo(<int>{
           for (
             var r = (row - 1).clamp(0, size - 1).toInt();
             r <= (row + 1).clamp(0, size - 1).toInt();
@@ -835,14 +877,14 @@ class Match3Game extends ChangeNotifier {
               c++
             )
               r * size + c,
-        };
+        }, type: gem.type);
       case Match3Special.rainbow:
         final int targetType = _rng.nextInt(level.gemTypes);
-        return <int>{
+        return _SpecialEffectInfo(<int>{
           index,
           for (var i = 0; i < 64; i++)
             if (_board[i]?.type == targetType) i,
-        };
+        }, type: targetType);
     }
   }
 

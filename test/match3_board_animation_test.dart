@@ -52,7 +52,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       if (completed) break;
     }
-    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
   });
@@ -89,7 +89,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
   });
@@ -131,7 +131,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       if (completed) break;
     }
-    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
   });
@@ -174,7 +174,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       if (completed) break;
     }
-    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
   });

@@ -36,6 +36,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   Match3Turn? _activeTurn;
   bool _resultPending = false;
   int? _shownScore;
+  bool _paused = false;
 
   @override
   void initState() {
@@ -43,7 +44,13 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _sound = widget.storage.sound;
     _haptics = widget.storage.haptics;
+    _paused = _game.paused;
     _game.addListener(_onStateChanged);
+    // 續玩存檔時不要停在背景自動暫停的遮罩上。
+    if (_paused && !_game.completed) {
+      _paused = false;
+      _game.togglePause();
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) _game.tick();
     });
@@ -73,6 +80,10 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
   }
 
   void _onStateChanged() {
+    if (!mounted) return;
+    if (_paused != _game.paused) {
+      setState(() => _paused = _game.paused);
+    }
     if (_game.completed && !_resultShown) {
       if (_animating) {
         _resultPending = true;
@@ -173,7 +184,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
                   _toolbar(theme),
                 ],
               ),
-              if (_game.paused) _pauseOverlay(theme),
+              if (_paused) _pauseOverlay(theme),
             ],
           ),
         ),
@@ -415,6 +426,9 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
     if (_animating) return;
     _feedback();
     _game.togglePause();
+    if (mounted && _paused != _game.paused) {
+      setState(() => _paused = _game.paused);
+    }
   }
 
   void _snack(String message) {
@@ -504,6 +518,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
       _activeTurn = null;
       _resultPending = false;
       _shownScore = null;
+      _paused = _game.paused;
     });
     _persistNow();
   }

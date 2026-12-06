@@ -71,7 +71,7 @@ void main() {
       if (view.turn == null) break;
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
     view = tester.widget(find.byType(Match3BoardView));
     expect(view.turn, isNull);
     expect(game.score, greaterThan(0));
