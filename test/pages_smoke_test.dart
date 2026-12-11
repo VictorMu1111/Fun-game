@@ -178,7 +178,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('戰役'), findsOneWidget);
-    expect(find.text('經典'), findsOneWidget);
+    expect(find.text('經典 · 一般'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(

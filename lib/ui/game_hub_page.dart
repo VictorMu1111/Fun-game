@@ -293,7 +293,10 @@ class _GameHubPageState extends State<GameHubPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         Text(
                           label,
@@ -301,7 +304,6 @@ class _GameHubPageState extends State<GameHubPage> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(width: 6),
                         Text(
                           size,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -399,7 +401,7 @@ class _GameHubPageState extends State<GameHubPage> {
     final bool daily = mode == Match3Difficulty.daily;
     final Match3Level level = daily
         ? Match3Campaign.dailyFor(now)
-        : Match3Campaign.classic;
+        : Match3Campaign.classicFor(mode);
     final String? dailyKey = daily ? Formats.dayKey(now) : null;
     final int seed = daily
         ? DailyChallenge.seedFor(now)

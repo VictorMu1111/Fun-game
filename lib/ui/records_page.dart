@@ -55,6 +55,7 @@ class _RecordsPageState extends State<RecordsPage> {
             ),
           ],
           bottom: TabBar(
+            isScrollable: true,
             tabs: <Widget>[
               for (final _DifficultyInfo info in difficulties)
                 Tab(text: '${info.emoji} ${info.label}'),

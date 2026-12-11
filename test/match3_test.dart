@@ -415,4 +415,168 @@ void main() {
     );
     expect(superBlast.cells.length, 64);
   });
+
+  test('既有火箭被湊進四消時仍會觸發整條消除', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 21,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    // 火箭在 (0,1)，先選火箭再和 (1,1) 的普通寶石交換。
+    // 交換後火箭落在 (1,1)，並和右側三顆同色形成四消；舊版會把獎勵
+    // 蓋在火箭上，導致整條效果沒有觸發。
+    board[1] = const Match3Gem(2, special: Match3Special.rocketH);
+    board[8] = const Match3Gem(2);
+    board[9] = const Match3Gem(0);
+    board[10] = const Match3Gem(2);
+    board[11] = const Match3Gem(2);
+    board[12] = const Match3Gem(0);
+    game.loadBoardForTesting(board);
+
+    final Match3MoveResult result = game.swap(1, 9);
+    expect(result.valid, isTrue);
+    final Match3TurnStep step = result.turn!.steps.first;
+    final Match3Blast rocket = step.blasts.singleWhere(
+      (Match3Blast blast) =>
+          blast.kind == Match3BlastKind.rocketH && blast.origin == 9,
+    );
+    expect(rocket.cells, containsAll(<int>[8, 9, 10, 11, 12, 13, 14, 15]));
+    expect(step.cleared, containsAll(<int>[8, 9, 11, 12, 13, 14, 15]));
+    expect(step.cleared, isNot(contains(10)));
+    expect(step.createdSpecials[10]?.special, Match3Special.rocketH);
+  });
+
+  test('怪獸在旁邊消除三顆寶石後會被擊倒並獲得額外分數', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 22,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0);
+    board[1] = const Match3Gem(0);
+    board[2] = const Match3Gem(1);
+    board[3] = const Match3Gem(2);
+    board[10] = const Match3Gem(0);
+    board[9] = null;
+    game.loadBoardForTesting(
+      board,
+      monsters: const <Match3Monster>[
+        Match3Monster(index: 9, maxHits: 3, hitsRemaining: 3, bonus: 250),
+      ],
+    );
+
+    final Match3MoveResult result = game.swap(2, 10);
+    expect(result.valid, isTrue);
+    expect(result.gained, greaterThanOrEqualTo(250));
+    expect(game.monstersRemaining, 0);
+    expect(game.monstersDefeated, 1);
+    expect(game.monsterBonus, 250);
+    expect(game.monsterAt(9), isNull);
+    final Match3TurnStep step = result.turn!.steps.first;
+    expect(step.monsterHits[9], 3);
+    expect(step.monstersDefeated, contains(9));
+    expect(step.monsterBonus, 250);
+    expect(step.monstersAfter.containsKey(9), isFalse);
+  });
+
+  test('五擊怪獸會跨回合累積傷害，第二次命中才擊倒', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 23,
+    );
+    final List<Match3Gem?> first = _baseBoard();
+    first[0] = const Match3Gem(0);
+    first[1] = const Match3Gem(0);
+    first[2] = const Match3Gem(1);
+    first[3] = const Match3Gem(2);
+    first[10] = const Match3Gem(0);
+    first[9] = null;
+    game.loadBoardForTesting(
+      first,
+      monsters: const <Match3Monster>[
+        Match3Monster(index: 9, maxHits: 5, hitsRemaining: 5, bonus: 400),
+      ],
+    );
+
+    final Match3MoveResult firstMove = game.swap(2, 10);
+    expect(firstMove.valid, isTrue);
+    expect(game.monstersRemaining, 1);
+    expect(game.monsterAt(9)?.hitsRemaining, 2);
+    expect(game.monsterBonus, 0);
+
+    final List<Match3Gem?> second = _baseBoard();
+    second[0] = const Match3Gem(0);
+    second[1] = const Match3Gem(0);
+    second[2] = const Match3Gem(1);
+    second[3] = const Match3Gem(2);
+    second[10] = const Match3Gem(0);
+    second[9] = null;
+    game.loadBoardForTesting(second);
+
+    final Match3MoveResult secondMove = game.swap(2, 10);
+    expect(secondMove.valid, isTrue);
+    expect(game.monstersRemaining, 0);
+    expect(game.monstersDefeated, 1);
+    expect(game.monsterBonus, 400);
+    expect(secondMove.gained, greaterThanOrEqualTo(400));
+  });
+
+  test('岩石不會被消除或掉落覆蓋', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.level(1),
+      difficultyId: 'campaign',
+      seed: 24,
+    );
+    final List<Match3Gem?> board = _baseBoard();
+    board[0] = const Match3Gem(0);
+    board[1] = const Match3Gem(0);
+    board[2] = const Match3Gem(1);
+    board[3] = const Match3Gem(2);
+    board[10] = const Match3Gem(0);
+    game.loadBoardForTesting(board, rocks: <int>{9});
+
+    expect(game.gemAt(9), isNull);
+    expect(game.isRockAt(9), isTrue);
+    expect(game.isBlocked(9), isTrue);
+    final int moves = game.movesRemaining;
+    final Match3MoveResult blockedSwap = game.swap(9, 10);
+    expect(blockedSwap.valid, isFalse);
+    expect(game.movesRemaining, moves);
+
+    final Match3MoveResult result = game.swap(2, 10);
+    expect(result.valid, isTrue);
+    expect(game.gemAt(9), isNull);
+    expect(game.isRockAt(9), isTrue);
+  });
+
+  test('困難模式會生成岩石與怪獸，且存檔可還原', () {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.classicFor(Match3Difficulty.classicHard),
+      difficultyId: Match3Difficulty.classicHard.id,
+      seed: 25,
+    );
+    expect(game.rocks, hasLength(4));
+    expect(game.monsters, hasLength(2));
+    for (final int index in game.rocks) {
+      expect(game.isBlocked(index), isTrue);
+      expect(game.gemAt(index), isNull);
+    }
+    for (final Match3Monster monster in game.monsters) {
+      expect(monster.maxHits, 3);
+      expect(game.isBlocked(monster.index), isTrue);
+      expect(game.gemAt(monster.index), isNull);
+    }
+
+    final Match3Game restored = Match3Game.fromJson(game.toJson());
+    expect(restored.rocks, game.rocks);
+    expect(
+      restored.monsters
+          .map((Match3Monster monster) => monster.toJson())
+          .toList(),
+      game.monsters.map((Match3Monster monster) => monster.toJson()).toList(),
+    );
+  });
 }

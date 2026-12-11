@@ -87,7 +87,7 @@ class _Match3LevelMapPageState extends State<Match3LevelMapPage> {
               crossAxisCount: 2,
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
-              childAspectRatio: 1.2,
+              childAspectRatio: 1.1,
               children: <Widget>[
                 for (final Match3Level level in Match3Campaign.levels)
                   _levelCard(level, completed, theme),
@@ -164,6 +164,18 @@ class _Match3LevelMapPageState extends State<Match3LevelMapPage> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
+              if (level.obstacleText.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  level.obstacleText,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
               const Spacer(),
               Text(
                 unlocked ? '${level.moves} 步' : '完成第 ${level.number - 1} 關解鎖',

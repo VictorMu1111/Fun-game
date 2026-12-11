@@ -178,4 +178,37 @@ void main() {
     expect(completed, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('困難盤面會顯示岩石與怪獸', (WidgetTester tester) async {
+    final Match3Game game = Match3Game.newGame(
+      level: Match3Campaign.classicFor(Match3Difficulty.classicHard),
+      difficultyId: Match3Difficulty.classicHard.id,
+      seed: 25,
+    );
+    addTearDown(game.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 360,
+              height: 360,
+              child: Match3BoardView(
+                game: game,
+                selectedIndex: null,
+                onTapCell: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('🪨'), findsNWidgets(4));
+    expect(find.text('👾'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

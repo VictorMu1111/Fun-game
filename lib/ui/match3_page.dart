@@ -242,6 +242,16 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
                       '收集 ${_gemName(_game.level.collectType)} '
                       '${_game.collected}/${_game.level.collectCount}',
                     ),
+                  if (_game.level.hasMonsters)
+                    _goalChip(
+                      theme,
+                      '怪獸 ${_game.monstersRemaining} · '
+                      '已擊倒 ${_game.monstersDefeated}',
+                    ),
+                  if (_game.level.hasRocks)
+                    _goalChip(theme, '岩石 ${_game.level.rockCount}'),
+                  if (_game.monsterBonus > 0)
+                    _goalChip(theme, '怪獸加分 +${_game.monsterBonus}'),
                   if (_game.dailyKey != null)
                     _goalChip(theme, '每日 ${_game.dailyKey}'),
                 ],
@@ -295,6 +305,7 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
                 child: Text(
                   '點選兩顆相鄰寶石交換；4 顆直線生成火箭、5 顆生成彩虹、'
                   'L／T 形生成炸彈。'
+                  '${_game.level.hasMonsters ? ' 在怪獸旁邊消除可累積傷害，打倒怪獸拿額外分數。' : ''}'
                   '${_game.shuffles > 0 ? ' 已自動重排 ${_game.shuffles} 次。' : ''}',
                   style: theme.textTheme.labelSmall,
                 ),
@@ -554,6 +565,9 @@ class _Match3PageState extends State<Match3Page> with WidgetsBindingObserver {
         'jellyLeft': _game.jellyRemaining,
         'collected': _game.collected,
         'cascades': _maxCascades,
+        'monstersDefeated': _game.monstersDefeated,
+        'monsterBonus': _game.monsterBonus,
+        'rocks': _game.level.rockCount,
       };
       if (_game.dailyKey != null) extra['daily'] = _game.dailyKey;
       await widget.storage.addRecord(
@@ -676,6 +690,13 @@ class _Match3ResultDialog extends StatelessWidget {
               if (game.level.hasCollection)
                 _row('收集', '${game.collected}/${game.level.collectCount}'),
               if (game.level.hasJelly) _row('果凍', '剩 ${game.jellyRemaining} 格'),
+              if (game.level.obstacleText.isNotEmpty)
+                _row('關卡障礙', game.level.obstacleText),
+              if (game.level.hasMonsters)
+                _row(
+                  '怪獸',
+                  '已擊倒 ${game.monstersDefeated} · 加分 ${game.monsterBonus}',
+                ),
               if (game.dailyKey != null) ...<Widget>[
                 const SizedBox(height: 4),
                 Text(

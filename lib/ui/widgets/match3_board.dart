@@ -93,6 +93,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
   Set<int> _clearing = <int>{};
   Set<int> _jelly = <int>{};
   Set<int> _jellyCleared = <int>{};
+  Map<int, Match3Monster> _monsters = const <int, Match3Monster>{};
+  Set<int> _hitMonsters = <int>{};
   Map<int, Match3Gem> _createdSpecials = <int, Match3Gem>{};
   List<Match3RunSnapshot> _runs = const <Match3RunSnapshot>[];
   List<Match3Blast> _blasts = const <Match3Blast>[];
@@ -112,6 +114,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
     _displayBoard = widget.game.board;
     _fallBoard = _displayBoard;
     _syncJelly();
+    _syncMonsters();
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -141,6 +144,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
       _displayBoard = widget.game.board;
       _fallBoard = _displayBoard;
       _syncJelly();
+      _syncMonsters();
       return;
     }
     final Match3Turn? turn = widget.turn;
@@ -168,10 +172,18 @@ class _Match3BoardViewState extends State<Match3BoardView>
     };
   }
 
+  void _syncMonsters() {
+    _monsters = <int, Match3Monster>{
+      for (final Match3Monster monster in widget.game.monsters)
+        monster.index: monster,
+    };
+  }
+
   void _resetVisuals() {
     _phase = _BoardPhase.idle;
     _clearing = <int>{};
     _jellyCleared = <int>{};
+    _hitMonsters = <int>{};
     _createdSpecials = <int, Match3Gem>{};
     _runs = const <Match3RunSnapshot>[];
     _blasts = const <Match3Blast>[];
@@ -218,6 +230,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
       _falls = const <Match3Fall>[];
       _combo = 0;
       _jelly = Set<int>.of(turn.jellyBefore);
+      _monsters = Map<int, Match3Monster>.of(turn.monstersBefore);
+      _hitMonsters = <int>{};
     });
 
     if (!turn.valid) {
@@ -252,6 +266,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
         _displayBoard = List<Match3Gem?>.of(step.beforeClear);
         _fallBoard = _displayBoard;
         _jelly = Set<int>.of(step.jellyBefore);
+        _monsters = Map<int, Match3Monster>.of(step.monstersBefore);
+        _hitMonsters = <int>{};
         _clearing = Set<int>.of(step.cleared);
         _jellyCleared = Set<int>.of(step.jellyCleared);
         _createdSpecials = Map<int, Match3Gem>.of(step.createdSpecials);
@@ -273,6 +289,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
         _displayBoard = List<Match3Gem?>.of(step.afterClear);
         _fallBoard = List<Match3Gem?>.of(step.afterFall);
         _jelly = Set<int>.of(step.jellyAfter);
+        _monsters = Map<int, Match3Monster>.of(step.monstersAfter);
+        _hitMonsters = Set<int>.of(step.monsterHits.keys);
         _falls = step.falls;
         _clearing = <int>{};
         _jellyCleared = <int>{};
@@ -317,6 +335,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
   void _finishTurn() {
     if (!mounted) return;
     _syncJelly();
+    _syncMonsters();
     setState(() {
       _animating = false;
       _phase = _BoardPhase.idle;
@@ -324,6 +343,7 @@ class _Match3BoardViewState extends State<Match3BoardView>
       _fallBoard = _displayBoard;
       _clearing = <int>{};
       _jellyCleared = <int>{};
+      _hitMonsters = <int>{};
       _createdSpecials = <int, Match3Gem>{};
       _runs = const <Match3RunSnapshot>[];
       _blasts = const <Match3Blast>[];
@@ -442,6 +462,9 @@ class _Match3BoardViewState extends State<Match3BoardView>
     ColorScheme scheme,
   ) {
     final bool selected = widget.selectedIndex == index;
+    final bool rock = widget.game.isRockAt(index);
+    final Match3Monster? monster = _monsters[index];
+    final bool monsterHit = _hitMonsters.contains(index);
     final bool jellyCleared =
         _phase == _BoardPhase.clear && _jellyCleared.contains(index);
     final double jellyFade = jellyCleared
@@ -457,7 +480,13 @@ class _Match3BoardViewState extends State<Match3BoardView>
         padding: const EdgeInsets.all(2),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: hasJelly
+            color: monster != null
+                ? (monsterHit
+                      ? scheme.error.withValues(alpha: 0.32)
+                      : scheme.errorContainer.withValues(alpha: 0.78))
+                : rock
+                ? scheme.surfaceContainerHighest
+                : hasJelly
                 ? const Color(0xFF81D4FA).withValues(alpha: 0.45 * jellyFade)
                 : scheme.surface.withValues(alpha: 0.55),
             borderRadius: BorderRadius.circular(9),
@@ -465,7 +494,17 @@ class _Match3BoardViewState extends State<Match3BoardView>
                 ? Border.all(color: scheme.primary, width: 2.5)
                 : null,
           ),
-          child: hasJelly
+          child: monster != null
+              ? _monsterBody(monster, cell, scheme)
+              : rock
+              ? Center(
+                  child: Text(
+                    '🪨',
+                    style: TextStyle(fontSize: cell * 0.32),
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : hasJelly
               ? Center(
                   child: Icon(
                     Icons.water_drop,
@@ -478,6 +517,40 @@ class _Match3BoardViewState extends State<Match3BoardView>
               : null,
         ),
       ),
+    );
+  }
+
+  Widget _monsterBody(Match3Monster monster, double cell, ColorScheme scheme) {
+    final double pipSize = math.max(3.0, cell * 0.06);
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        Text(
+          monster.emoji,
+          style: TextStyle(fontSize: cell * 0.34),
+          textAlign: TextAlign.center,
+        ),
+        SizedBox(height: math.max(1.0, cell * 0.02)),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (var i = 0; i < monster.maxHits; i++)
+              Container(
+                width: pipSize,
+                height: pipSize,
+                margin: EdgeInsets.symmetric(
+                  horizontal: math.max(0.5, cell * 0.01),
+                ),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: i < monster.hitsRemaining
+                      ? scheme.error
+                      : scheme.outlineVariant,
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -683,7 +756,8 @@ class _Match3BoardViewState extends State<Match3BoardView>
             height: cell,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: widget.enabled && !_animating
+              onTap:
+                  widget.enabled && !_animating && !widget.game.isBlocked(index)
                   ? () => widget.onTapCell(index)
                   : null,
               child: const SizedBox.expand(),

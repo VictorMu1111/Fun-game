@@ -30,6 +30,54 @@ class Match3Gem {
   }
 }
 
+/// 盤面上的怪獸：佔住一格、不能交換；在牠周圍消除寶石會累積傷害。
+class Match3Monster {
+  const Match3Monster({
+    required this.index,
+    required this.maxHits,
+    required this.hitsRemaining,
+    required this.bonus,
+  });
+
+  final int index;
+  final int maxHits;
+  final int hitsRemaining;
+  final int bonus;
+
+  bool get defeated => hitsRemaining <= 0;
+  String get emoji => maxHits >= 5 ? '👹' : '👾';
+
+  Match3Monster takeHit(int damage) => Match3Monster(
+    index: index,
+    maxHits: maxHits,
+    hitsRemaining: (hitsRemaining - damage).clamp(0, maxHits).toInt(),
+    bonus: bonus,
+  );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'index': index,
+    'maxHits': maxHits,
+    'hitsRemaining': hitsRemaining,
+    'bonus': bonus,
+  };
+
+  static Match3Monster? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final int? index = (raw['index'] as num?)?.toInt();
+    final int maxHits = (raw['maxHits'] as num?)?.toInt() ?? 3;
+    final int hitsRemaining =
+        (raw['hitsRemaining'] as num?)?.toInt() ?? maxHits;
+    final int bonus = (raw['bonus'] as num?)?.toInt() ?? 250;
+    if (index == null || index < 0 || index >= 64 || maxHits < 1) return null;
+    return Match3Monster(
+      index: index,
+      maxHits: maxHits.clamp(1, 5).toInt(),
+      hitsRemaining: hitsRemaining.clamp(0, maxHits.clamp(1, 5)).toInt(),
+      bonus: bonus < 0 ? 0 : bonus,
+    );
+  }
+}
+
 enum Match3BlastKind { rocketH, rocketV, bomb, rainbow, rainbowRainbow }
 
 /// 一輪消除中，盤面上完整的一條連線（給四消／五消光束動畫用）。
@@ -90,6 +138,11 @@ class Match3TurnStep {
     required this.createdSpecials,
     required this.blasts,
     required this.falls,
+    required this.monstersBefore,
+    required this.monstersAfter,
+    required this.monsterHits,
+    required this.monstersDefeated,
+    required this.monsterBonus,
     required this.scoreAfter,
   });
 
@@ -105,6 +158,13 @@ class Match3TurnStep {
   final Map<int, Match3Gem> createdSpecials;
   final List<Match3Blast> blasts;
   final List<Match3Fall> falls;
+  final Map<int, Match3Monster> monstersBefore;
+  final Map<int, Match3Monster> monstersAfter;
+
+  /// 這一輪每隻怪獸受到的傷害；只包含有被波及的怪獸。
+  final Map<int, int> monsterHits;
+  final Set<int> monstersDefeated;
+  final int monsterBonus;
   final int scoreAfter;
 }
 
@@ -119,6 +179,7 @@ class Match3Turn {
     required this.steps,
     required this.shuffled,
     required this.jellyBefore,
+    required this.monstersBefore,
   });
 
   final int first;
@@ -129,6 +190,7 @@ class Match3Turn {
   final List<Match3TurnStep> steps;
   final bool shuffled;
   final Set<int> jellyBefore;
+  final Map<int, Match3Monster> monstersBefore;
 }
 
 class Match3MoveResult {
@@ -187,6 +249,18 @@ class _SpecialEffectInfo {
   final int type;
 }
 
+class _MonsterOutcome {
+  const _MonsterOutcome({
+    required this.hits,
+    required this.defeated,
+    required this.bonus,
+  });
+
+  final Map<int, int> hits;
+  final Set<int> defeated;
+  final int bonus;
+}
+
 class _ClearInfo {
   _ClearInfo({
     required this.cleared,
@@ -195,6 +269,11 @@ class _ClearInfo {
     required this.jellyCleared,
     required this.createdSpecials,
     required this.blasts,
+    required this.monstersBefore,
+    required this.monstersAfter,
+    required this.monsterHits,
+    required this.monstersDefeated,
+    required this.monsterBonus,
   });
 
   final Set<int> cleared;
@@ -203,6 +282,11 @@ class _ClearInfo {
   final Set<int> jellyCleared;
   final Map<int, Match3Gem> createdSpecials;
   final List<Match3Blast> blasts;
+  final Map<int, Match3Monster> monstersBefore;
+  final Map<int, Match3Monster> monstersAfter;
+  final Map<int, int> monsterHits;
+  final Set<int> monstersDefeated;
+  final int monsterBonus;
   int gained = 0;
 }
 
@@ -216,6 +300,8 @@ class Match3Game extends ChangeNotifier {
     required this._board,
     required this._rng,
     required this._jelly,
+    required this._rocks,
+    required this._monsters,
     this._score = 0,
     this._collected = 0,
     this._movesRemaining = 0,
@@ -224,6 +310,8 @@ class Match3Game extends ChangeNotifier {
     this._paused = false,
     this._won = false,
     this._lost = false,
+    this._monstersDefeated = 0,
+    this._monsterBonus = 0,
   });
 
   factory Match3Game.newGame({
@@ -240,9 +328,12 @@ class Match3Game extends ChangeNotifier {
       board: List<Match3Gem?>.filled(64, null),
       rng: SeededRandom(seed),
       jelly: _jellyPattern(level.jellyCount),
+      rocks: <int>{},
+      monsters: <int, Match3Monster>{},
       movesRemaining: level.moves,
     );
     game._fillBoard();
+    game._placeObstacles();
     if (game._findMatched().isNotEmpty) game._shuffleBoard();
     game._shuffleIfDead();
     return game;
@@ -277,6 +368,31 @@ class Match3Game extends ChangeNotifier {
               if (value is num) value.toInt(),
           }
         : _jellyPattern(parsedLevel.jellyCount);
+    final dynamic rawRocks = json['rocks'];
+    final Set<int> rocks = rawRocks is List
+        ? <int>{
+            for (final dynamic value in rawRocks)
+              if (value is num && value.toInt() >= 0 && value.toInt() < 64)
+                value.toInt(),
+          }
+        : <int>{};
+    final dynamic rawMonsters = json['monsters'];
+    final Map<int, Match3Monster> monsters = <int, Match3Monster>{};
+    if (rawMonsters is List) {
+      for (final dynamic raw in rawMonsters) {
+        final Match3Monster? monster = Match3Monster.tryFromJson(raw);
+        if (monster != null && !monster.defeated) {
+          monsters[monster.index] = monster;
+          rocks.remove(monster.index);
+        }
+      }
+    }
+    for (final int index in rocks) {
+      board[index] = null;
+    }
+    for (final int index in monsters.keys) {
+      board[index] = null;
+    }
     final int seed = (json['seed'] as num?)?.toInt() ?? 0;
     final Match3Game game = Match3Game._(
       level: parsedLevel,
@@ -286,6 +402,8 @@ class Match3Game extends ChangeNotifier {
       board: board,
       rng: SeededRandom.fromState((json['rngState'] as num?)?.toInt() ?? seed),
       jelly: jelly,
+      rocks: rocks,
+      monsters: monsters,
       score: (json['score'] as num?)?.toInt() ?? 0,
       collected: (json['collected'] as num?)?.toInt() ?? 0,
       movesRemaining:
@@ -295,6 +413,8 @@ class Match3Game extends ChangeNotifier {
       paused: json['paused'] as bool? ?? false,
       won: json['won'] as bool? ?? false,
       lost: json['lost'] as bool? ?? false,
+      monstersDefeated: (json['monstersDefeated'] as num?)?.toInt() ?? 0,
+      monsterBonus: (json['monsterBonus'] as num?)?.toInt() ?? 0,
     );
     if (!game.completed) game._shuffleIfDead();
     return game;
@@ -309,6 +429,8 @@ class Match3Game extends ChangeNotifier {
 
   final List<Match3Gem?> _board;
   final Set<int> _jelly;
+  final Set<int> _rocks;
+  final Map<int, Match3Monster> _monsters;
   final Set<Match3Special> _createdSpecials = <Match3Special>{};
   final SeededRandom _rng;
 
@@ -320,6 +442,8 @@ class Match3Game extends ChangeNotifier {
   bool _paused;
   bool _won;
   bool _lost;
+  int _monstersDefeated;
+  int _monsterBonus;
 
   List<Match3Gem?> get board => List<Match3Gem?>.unmodifiable(_board);
   int get score => _score;
@@ -335,6 +459,17 @@ class Match3Game extends ChangeNotifier {
   int get jellyTotal => _jellyPattern(level.jellyCount).length;
   int get jellyRemaining => _jelly.length;
   bool jellyAt(int index) => _jelly.contains(index);
+
+  Set<int> get rocks => Set<int>.unmodifiable(_rocks);
+  List<Match3Monster> get monsters =>
+      List<Match3Monster>.unmodifiable(_monsters.values);
+  int get monstersRemaining => _monsters.length;
+  int get monstersDefeated => _monstersDefeated;
+  int get monsterBonus => _monsterBonus;
+  bool isRockAt(int index) => _rocks.contains(index);
+  bool isBlocked(int index) =>
+      _rocks.contains(index) || _monsters.containsKey(index);
+  Match3Monster? monsterAt(int index) => _monsters[index];
 
   /// 這局曾生成過的特殊寶石種類（測試與成就判斷用）。
   Set<Match3Special> get createdSpecials =>
@@ -369,6 +504,86 @@ class Match3Game extends ChangeNotifier {
     return result;
   }
 
+  Set<int> get _blocked => <int>{..._rocks, ..._monsters.keys};
+
+  /// 由中央往外挑格，讓岩石與怪獸不會全部擠在角落。
+  static const List<int> _obstacleCandidates = <int>[
+    27,
+    28,
+    35,
+    36,
+    18,
+    21,
+    42,
+    45,
+    9,
+    14,
+    49,
+    54,
+    19,
+    20,
+    43,
+    44,
+    10,
+    13,
+    50,
+    53,
+    2,
+    5,
+    58,
+    61,
+    26,
+    29,
+    34,
+    37,
+    17,
+    22,
+    41,
+    46,
+    11,
+    12,
+    51,
+    52,
+    3,
+    4,
+    59,
+    60,
+    0,
+    7,
+    56,
+    63,
+  ];
+
+  void _placeObstacles() {
+    if (!level.hasRocks && !level.hasMonsters) return;
+    final List<int> candidates = List<int>.of(_obstacleCandidates);
+    for (var i = candidates.length - 1; i > 0; i--) {
+      final int j = _rng.nextInt(i + 1);
+      final int temp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = temp;
+    }
+    var cursor = 0;
+    final int hits = level.monsterHits.clamp(1, 5).toInt();
+    for (var i = 0; i < level.monsterCount; i++) {
+      if (cursor >= candidates.length) break;
+      final int index = candidates[cursor++];
+      _monsters[index] = Match3Monster(
+        index: index,
+        maxHits: hits,
+        hitsRemaining: hits,
+        bonus: level.monsterBonus,
+      );
+      _board[index] = null;
+    }
+    for (var i = 0; i < level.rockCount; i++) {
+      if (cursor >= candidates.length) break;
+      final int index = candidates[cursor++];
+      _rocks.add(index);
+      _board[index] = null;
+    }
+  }
+
   /// 交換兩個相鄰寶石；無效交換不會消耗步數。
   Match3MoveResult swap(int first, int second) {
     if (_paused || completed) {
@@ -385,6 +600,9 @@ class Match3Game extends ChangeNotifier {
 
     final List<Match3Gem?> beforeSwap = _snapshotBoard();
     final Set<int> jellyBefore = Set<int>.of(_jelly);
+    final Map<int, Match3Monster> monstersBefore = Map<int, Match3Monster>.of(
+      _monsters,
+    );
     _swapCells(first, second);
     final bool matched = _findMatched().isNotEmpty;
     final bool rainbow = firstGem.isRainbow || secondGem.isRainbow;
@@ -405,6 +623,7 @@ class Match3Game extends ChangeNotifier {
           steps: const <Match3TurnStep>[],
           shuffled: false,
           jellyBefore: jellyBefore,
+          monstersBefore: monstersBefore,
         ),
       );
     }
@@ -483,6 +702,15 @@ class Match3Game extends ChangeNotifier {
           ),
           blasts: List<Match3Blast>.unmodifiable(info.blasts),
           falls: List<Match3Fall>.unmodifiable(falls),
+          monstersBefore: Map<int, Match3Monster>.unmodifiable(
+            info.monstersBefore,
+          ),
+          monstersAfter: Map<int, Match3Monster>.unmodifiable(
+            info.monstersAfter,
+          ),
+          monsterHits: Map<int, int>.unmodifiable(info.monsterHits),
+          monstersDefeated: Set<int>.unmodifiable(info.monstersDefeated),
+          monsterBonus: info.monsterBonus,
           scoreAfter: _score + gained,
         ),
       );
@@ -525,6 +753,7 @@ class Match3Game extends ChangeNotifier {
         steps: List<Match3TurnStep>.unmodifiable(steps),
         shuffled: shuffled,
         jellyBefore: jellyBefore,
+        monstersBefore: monstersBefore,
       ),
     );
   }
@@ -532,10 +761,10 @@ class Match3Game extends ChangeNotifier {
   /// 目前盤面上所有可消除的格子（測試與提示用）。
   Set<int> findMatches() => _findMatched();
 
-  /// 是否還有合法交換；彩虹寶石在手時永遠有。
+  /// 是否還有合法交換；特殊寶石在手時永遠有（可直接觸發效果）。
   bool get hasPossibleMove {
     for (final Match3Gem? gem in _board) {
-      if (gem != null && gem.isRainbow) return true;
+      if (gem != null && gem.special != Match3Special.none) return true;
     }
     for (var index = 0; index < 64; index++) {
       final int col = index % size;
@@ -631,6 +860,15 @@ class Match3Game extends ChangeNotifier {
           ),
           blasts: List<Match3Blast>.unmodifiable(info.blasts),
           falls: List<Match3Fall>.unmodifiable(falls),
+          monstersBefore: Map<int, Match3Monster>.unmodifiable(
+            info.monstersBefore,
+          ),
+          monstersAfter: Map<int, Match3Monster>.unmodifiable(
+            info.monstersAfter,
+          ),
+          monsterHits: Map<int, int>.unmodifiable(info.monsterHits),
+          monstersDefeated: Set<int>.unmodifiable(info.monstersDefeated),
+          monsterBonus: info.monsterBonus,
           scoreAfter: scoreCursor,
         ),
       );
@@ -710,6 +948,9 @@ class Match3Game extends ChangeNotifier {
     Map<int, _SpecialEffectInfo>? effectOverrides,
   }) {
     final List<_Match3Run> runList = runs ?? _findRuns();
+    final Map<int, Match3Monster> monstersBefore = Map<int, Match3Monster>.of(
+      _monsters,
+    );
     final Map<int, _Reward> rewards = _specialRewards(runList, preferred);
     final Set<int> clear = matched.difference(rewards.keys.toSet());
     final Set<int> jellyBefore = Set<int>.of(_jelly);
@@ -744,9 +985,11 @@ class Match3Game extends ChangeNotifier {
     clear.removeAll(rewards.keys);
 
     var gained = 0;
+    final Set<int> clearedGems = <int>{};
     for (final int index in clear) {
       final Match3Gem? gem = _board[index];
       if (gem == null) continue;
+      clearedGems.add(index);
       if (gem.special != Match3Special.none) gained += 15 * combo;
       gained += 10 * combo;
       if (_jelly.remove(index)) {
@@ -758,6 +1001,8 @@ class Match3Game extends ChangeNotifier {
       }
       _board[index] = null;
     }
+    final _MonsterOutcome monsterOutcome = _damageMonsters(clearedGems);
+    gained += monsterOutcome.bonus;
     final Map<int, Match3Gem> createdSpecials = <int, Match3Gem>{};
     for (final MapEntry<int, _Reward> entry in rewards.entries) {
       _board[entry.key] = entry.value.gem;
@@ -774,9 +1019,61 @@ class Match3Game extends ChangeNotifier {
       jellyCleared: jellyCleared,
       createdSpecials: createdSpecials,
       blasts: blasts,
+      monstersBefore: monstersBefore,
+      monstersAfter: Map<int, Match3Monster>.of(_monsters),
+      monsterHits: monsterOutcome.hits,
+      monstersDefeated: monsterOutcome.defeated,
+      monsterBonus: monsterOutcome.bonus,
     );
     info.gained = gained;
     return info;
+  }
+
+  _MonsterOutcome _damageMonsters(Set<int> clearedGems) {
+    if (clearedGems.isEmpty || _monsters.isEmpty) {
+      return const _MonsterOutcome(
+        hits: <int, int>{},
+        defeated: <int>{},
+        bonus: 0,
+      );
+    }
+    final Map<int, int> hits = <int, int>{};
+    final Set<int> defeated = <int>{};
+    var bonus = 0;
+    for (final int index in _monsters.keys.toList()) {
+      var damage = 0;
+      for (final int neighbor in _neighbors8(index)) {
+        if (clearedGems.contains(neighbor)) damage++;
+      }
+      if (damage == 0) continue;
+      final Match3Monster before = _monsters[index]!;
+      final Match3Monster after = before.takeHit(damage);
+      hits[index] = damage;
+      if (after.defeated) {
+        _monsters.remove(index);
+        defeated.add(index);
+        _monstersDefeated++;
+        _monsterBonus += after.bonus;
+        bonus += after.bonus;
+      } else {
+        _monsters[index] = after;
+      }
+    }
+    return _MonsterOutcome(hits: hits, defeated: defeated, bonus: bonus);
+  }
+
+  Iterable<int> _neighbors8(int index) sync* {
+    final int row = index ~/ size;
+    final int col = index % size;
+    for (var dr = -1; dr <= 1; dr++) {
+      for (var dc = -1; dc <= 1; dc++) {
+        if (dr == 0 && dc == 0) continue;
+        final int r = row + dr;
+        final int c = col + dc;
+        if (r < 0 || r >= size || c < 0 || c >= size) continue;
+        yield r * size + c;
+      }
+    }
   }
 
   Match3BlastKind _blastKind(Match3Special special) {
@@ -797,6 +1094,7 @@ class Match3Game extends ChangeNotifier {
   Map<int, _Reward> _specialRewards(List<_Match3Run> runs, int preferred) {
     final Map<int, _Reward> rewards = <int, _Reward>{};
     void add(int position, Match3Gem gem, int priority) {
+      if (position < 0) return;
       final _Reward? current = rewards[position];
       if (current == null || priority > current.priority) {
         rewards[position] = _Reward(gem, priority);
@@ -813,9 +1111,11 @@ class Match3Game extends ChangeNotifier {
       for (final _Match3Run v in vertical) {
         final Set<int> overlap = h.cells.toSet().intersection(v.cells.toSet());
         if (overlap.isEmpty) continue;
-        final int position = overlap.contains(preferred)
-            ? preferred
-            : overlap.first;
+        final List<int> candidates = <int>[
+          if (overlap.contains(preferred)) preferred,
+          ...overlap,
+        ];
+        final int position = _firstNormalCell(candidates);
         add(position, Match3Gem(h.type, special: Match3Special.bomb), 4);
       }
     }
@@ -843,9 +1143,22 @@ class Match3Game extends ChangeNotifier {
     return rewards;
   }
 
+  /// 獎勵格不能蓋掉既有特殊寶石，否則它就不會被清除、也不會觸發效果。
   int _rewardPosition(_Match3Run run, int preferred) {
-    if (preferred >= 0 && run.cells.contains(preferred)) return preferred;
-    return run.cells[run.cells.length ~/ 2];
+    final List<int> candidates = <int>[
+      if (preferred >= 0 && run.cells.contains(preferred)) preferred,
+      run.cells[run.cells.length ~/ 2],
+      ...run.cells,
+    ];
+    return _firstNormalCell(candidates);
+  }
+
+  int _firstNormalCell(Iterable<int> candidates) {
+    for (final int index in candidates) {
+      final Match3Gem? gem = _board[index];
+      if (gem != null && gem.special == Match3Special.none) return index;
+    }
+    return -1;
   }
 
   _SpecialEffectInfo _specialEffectFor(int index) {
@@ -918,28 +1231,41 @@ class Match3Game extends ChangeNotifier {
 
   List<Match3Fall> _collapse() {
     final List<Match3Fall> falls = <Match3Fall>[];
+    final Set<int> blocked = _blocked;
     for (var col = 0; col < size; col++) {
-      final List<Match3Gem> column = <Match3Gem>[];
-      final List<int> sourceRows = <int>[];
-      for (var row = size - 1; row >= 0; row--) {
-        final Match3Gem? gem = _board[row * size + col];
-        if (gem != null) {
-          column.add(gem);
-          sourceRows.add(row);
+      var row = size - 1;
+      while (row >= 0) {
+        if (blocked.contains(row * size + col)) {
+          row--;
+          continue;
         }
-      }
-      var spawnDepth = 0;
-      for (var row = size - 1; row >= 0; row--) {
-        final int offset = size - 1 - row;
-        final int index = row * size + col;
-        if (offset < column.length) {
-          _board[index] = column[offset];
-          falls.add(
-            Match3Fall(to: index, from: sourceRows[offset] * size + col),
-          );
-        } else {
-          _board[index] = _newGem();
-          falls.add(Match3Fall(to: index, spawnDepth: spawnDepth++));
+        final int bottom = row;
+        while (row >= 0 && !blocked.contains(row * size + col)) {
+          row--;
+        }
+        final int top = row + 1;
+        final List<Match3Gem> column = <Match3Gem>[];
+        final List<int> sourceRows = <int>[];
+        for (var r = bottom; r >= top; r--) {
+          final Match3Gem? gem = _board[r * size + col];
+          if (gem != null) {
+            column.add(gem);
+            sourceRows.add(r);
+          }
+        }
+        var spawnDepth = 0;
+        for (var r = bottom; r >= top; r--) {
+          final int offset = bottom - r;
+          final int index = r * size + col;
+          if (offset < column.length) {
+            _board[index] = column[offset];
+            falls.add(
+              Match3Fall(to: index, from: sourceRows[offset] * size + col),
+            );
+          } else {
+            _board[index] = _newGem();
+            falls.add(Match3Fall(to: index, spawnDepth: spawnDepth++));
+          }
         }
       }
     }
@@ -948,8 +1274,13 @@ class Match3Game extends ChangeNotifier {
 
   Match3Gem _newGem() => Match3Gem(_rng.nextInt(level.gemTypes));
 
-  void _fillBoard() {
+  void _fillBoard({bool keepBlocked = false}) {
+    final Set<int> blocked = _blocked;
     for (var index = 0; index < 64; index++) {
+      if (keepBlocked && blocked.contains(index)) {
+        _board[index] = null;
+        continue;
+      }
       var type = 0;
       var attempts = 0;
       do {
@@ -999,7 +1330,7 @@ class Match3Game extends ChangeNotifier {
       }
     }
     _board.fillRange(0, 64, null);
-    _fillBoard();
+    _fillBoard(keepBlocked: true);
     _shuffles++;
   }
 
@@ -1013,6 +1344,10 @@ class Match3Game extends ChangeNotifier {
       for (final Match3Gem? gem in _board) gem?.toJson(),
     ],
     'jelly': _jelly.toList()..sort(),
+    'rocks': _rocks.toList()..sort(),
+    'monsters': <Map<String, dynamic>>[
+      for (final Match3Monster monster in _monsters.values) monster.toJson(),
+    ],
     'score': _score,
     'collected': _collected,
     'movesRemaining': _movesRemaining,
@@ -1021,11 +1356,18 @@ class Match3Game extends ChangeNotifier {
     'paused': _paused,
     'won': _won,
     'lost': _lost,
+    'monstersDefeated': _monstersDefeated,
+    'monsterBonus': _monsterBonus,
   };
 
-  /// 測試用：載入指定盤面，驗證消除與特殊寶石規則。
+  /// 測試用：載入指定盤面，驗證消除、特殊寶石、岩石與怪獸規則。
   @visibleForTesting
-  void loadBoardForTesting(List<Match3Gem?> cells, {Set<int>? jelly}) {
+  void loadBoardForTesting(
+    List<Match3Gem?> cells, {
+    Set<int>? jelly,
+    Set<int>? rocks,
+    List<Match3Monster>? monsters,
+  }) {
     if (cells.length != 64) {
       throw ArgumentError('盤面必須是 8×8');
     }
@@ -1036,6 +1378,21 @@ class Match3Game extends ChangeNotifier {
       _jelly
         ..clear()
         ..addAll(jelly);
+    }
+    if (rocks != null) {
+      _rocks
+        ..clear()
+        ..addAll(rocks);
+      for (final int index in _rocks) {
+        _board[index] = null;
+      }
+    }
+    if (monsters != null) {
+      _monsters.clear();
+      for (final Match3Monster monster in monsters) {
+        _monsters[monster.index] = monster;
+        _board[monster.index] = null;
+      }
     }
     notifyListeners();
   }
