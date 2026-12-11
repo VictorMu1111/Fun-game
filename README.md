@@ -4,7 +4,8 @@
 
 ## 下載 APK
 
-- [brain-games-v1.1.3-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.3/brain-games-v1.1.3-arm64.apk)（最新版，arm64，約 24 MB）
+- [brain-games-v1.1.4-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.4/brain-games-v1.1.4-arm64.apk)（最新版，arm64，約 24 MB）
+- [brain-games-v1.1.3-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.3/brain-games-v1.1.3-arm64.apk)（舊版，arm64）
 - [brain-games-v1.1.2-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.2/brain-games-v1.1.2-arm64.apk)（舊版，arm64）
 - [brain-games-v1.1.1-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.1/brain-games-v1.1.1-arm64.apk)（舊版，arm64）
 - [brain-games-v1.1.0-arm64.apk](https://github.com/VictorMu1111/Fun-game/releases/download/v1.1.0/brain-games-v1.1.0-arm64.apk)（舊版，arm64）

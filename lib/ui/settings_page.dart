@@ -254,7 +254,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Text('版本 1.1.3', style: theme.textTheme.labelSmall),
+                    Text('版本 1.1.4', style: theme.textTheme.labelSmall),
                   ],
                 ),
               ],
